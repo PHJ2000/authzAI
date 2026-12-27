@@ -3342,7 +3342,7 @@
   },
   "info": {
     "title": "Agentic Authorization SDK \u2014 Control Plane",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "x-generated-from": "agentic_auth.main.create_app().openapi()"
   },
   "openapi": "3.1.0",
