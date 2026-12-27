@@ -39,6 +39,11 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Security: `RedisReplay` accepted an asyncio Redis client and never detected a replay.** The
+  client's unawaited coroutine counted as a first claim every time, so a transaction token
+  could be used again until it expired. It is now refused as `REPLAY_STORE_UNAVAILABLE`. A
+  synchronous `redis.Redis`, as documented on the class, was never affected.
+
 - **Enforcement points refused every call without the `otel` extra.** The sidecar, gateway and
   MCP connector proxy imported OpenTelemetry while adding trace headers to the decision
   request. Installed as `authzai[server]`, that import failed and each call was refused as

@@ -7,6 +7,7 @@ degrades is worse than one that says so.
 
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from typing import TYPE_CHECKING, Any, Protocol
@@ -57,6 +58,14 @@ class RedisReplay:
             claimed = self._client.set(key, "1", ex=max(ttl_seconds, 1), nx=True)
         except Exception as exc:
             raise ReplayStoreUnavailable(f"replay store unreachable: {exc}") from exc
+        if inspect.isawaitable(claimed):
+            # An asyncio client. Its coroutine is truthy, so believing it would make every
+            # claim the first one and let a transaction token be used again.
+            if inspect.iscoroutine(claimed):
+                claimed.close()
+            raise ReplayStoreUnavailable(
+                "RedisReplay needs a synchronous client (redis.Redis), not an asyncio one"
+            )
         return bool(claimed)
 
 
