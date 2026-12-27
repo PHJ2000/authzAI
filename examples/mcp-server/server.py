@@ -12,7 +12,8 @@ Every ``tools/call`` is checked before the tool runs:
 - for a privileged tool, the transaction token (``Txn-Token``) is bound to these exact
   arguments and has not been used before.
 
-A refused call never reaches the tool. It comes back as a tool error naming the check
+A refused call does not reach the tool. (One exception: a privileged tool that pauses for input
+is stopped at the pause.) It comes back as a tool error naming the check
 that failed, so the agent, or the model driving it, can see why. A tool in neither list is
 refused too: forgetting to classify a tool fails closed.
 """

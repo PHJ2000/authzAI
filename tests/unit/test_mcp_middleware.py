@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -212,6 +213,41 @@ async def test_other_methods_pass_through() -> None:
     assert tool.ran == 1
 
 
+async def test_an_unreachable_replay_store_is_not_described_to_the_caller(caplog) -> None:
+    """The verifier's detail names the store's host and port. The operator needs it; the
+    caller must not have it."""
+    detail = "replay store unreachable: connecting to redis.prod.internal:6379"
+    verifier = StubVerifier(Admission(ok=False, reason="REPLAY_STORE_UNAVAILABLE", detail=detail))
+    with caplog.at_level(logging.ERROR, logger="agentic_auth.mcp"):
+        result = await guard(verifier)(request("terminate_account"), Tool())
+    assert refused_with(result) == "REPLAY_STORE_UNAVAILABLE"
+    assert "redis.prod.internal" not in str(result)
+    (record,) = caplog.records
+    assert "redis.prod.internal:6379" in record.getMessage()
+
+
+async def test_a_slow_replay_store_does_not_stop_other_calls() -> None:
+    """Claiming a transaction token is blocking I/O with ``RedisReplay``. The store here
+    answers only once another call has got through."""
+    other_call_ran = threading.Event()
+
+    class SlowStore(StubVerifier):
+        def admit(self, headers, *, target, params=None, privileged=False) -> Admission:
+            if privileged:
+                assert other_call_ran.wait(timeout=2), "the event loop was blocked"
+            return super().admit(headers, target=target, params=params, privileged=privileged)
+
+    async def ordinary(_ctx: Any) -> Any:
+        other_call_ran.set()
+        return RESULT
+
+    protect = guard(SlowStore())
+    privileged = asyncio.create_task(protect(request("terminate_account"), Tool()))
+    await asyncio.sleep(0)
+    await protect(request(), ordinary)
+    assert await privileged is RESULT
+
+
 # -- mistakes that stop the server at start-up -------------------------------------------
 
 
@@ -308,3 +344,23 @@ async def test_there_is_no_admission_outside_a_call() -> None:
         await guard()(request(), broken)
     with pytest.raises(RuntimeError, match="RequireGrant"):
         current_admission()
+
+
+async def test_work_that_outlives_the_call_has_no_admission() -> None:
+    """A task started inside a tool copies its context. A queue worker started by Alice's
+    call must not go on answering "Alice" while it handles Bob's."""
+    call_ended = asyncio.Event()
+    workers: list[asyncio.Task[Admission]] = []
+
+    async def worker() -> Admission:
+        await call_ended.wait()
+        return current_admission()
+
+    async def tool(_ctx: Any) -> Any:
+        workers.append(asyncio.create_task(worker()))
+        return RESULT
+
+    await guard(StubVerifier(Admission(ok=True, detail="alice")))(request(), tool)
+    call_ended.set()
+    with pytest.raises(RuntimeError, match="RequireGrant"):
+        await workers[0]

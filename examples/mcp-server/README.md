@@ -72,24 +72,33 @@ grant.sub  # "user:alice"
 grant.act_chain  # ["user:alice", "agent://account-agent"]
 ```
 
+It stops working when the call ends, including in background tasks the tool started. Read it in
+the tool and pass on what they need.
+
 After `bootstrap()` the verifier works offline against the control plane's published keys and
 the agents' pinned identities, with no call back to the control plane per request. In a
 deployment, build it with `HttpJwks`, `HttpAnchors` and `RedisReplay` (see
-`docs/verifier-library.md`; `RedisReplay` needs the `redis` package). The example takes it
-from `cp.verifier()`.
+`docs/verifier-library.md`). Give `RedisReplay` a synchronous client with a short timeout,
+such as `redis.Redis(host=..., socket_timeout=1)`: it refuses every privileged call if handed
+an asyncio one. The example takes its verifier from `cp.verifier()`.
 
 ### Before you rely on it
 
 - **Put `RequireGrant` last in the middleware list.** Middleware after it could change the
-  arguments once they have been checked.
+  call once it has been checked.
+- **Install only MCP extensions you trust with your tools.** An extension's own middleware
+  always runs after `RequireGrant`, wherever you list it, and can change the tool or its
+  arguments.
 - **Keep `privileged` in step with your manifests.** A grant does not say whether its tool is
   privileged. A privileged tool listed under `tools` is refused as `TOOL_PRIVILEGE_MISMATCH`
   when the caller sends its transaction token, but a caller that leaves the token out gets
   through on the grant alone.
 - **A privileged tool cannot pause to ask the user for input.** The client would call it again
-  with a transaction token that is already spent, so the call is refused as
-  `PRIVILEGED_TOOL_PAUSED`. Ask before the privileged call, or split the tool in two.
-- **Only tool calls are checked.** Resources and prompts pass through.
+  with a transaction token that is already spent, so the call ends as
+  `PRIVILEGED_TOOL_PAUSED`. Whatever the tool did before the pause has happened. Ask before
+  the privileged call, or split the tool in two.
+- **Only tool calls are checked.** Resources, prompts and methods added by extensions pass
+  through.
 - **It needs HTTP.** Over stdio there are no headers to carry a grant, so every tool call is
   refused.
 - **It cannot share a server with the SDK's own OAuth token check.** Both read the

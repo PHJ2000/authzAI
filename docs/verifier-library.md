@@ -18,7 +18,7 @@ verifier = Verifier(
         base_url="https://control-plane", token=os.environ["AGENTIC_AUTH_AUDIT_READ_TOKEN"],
         agents=["support-agent", "balance-agent"], freshness_seconds=30,
     ),                                                                       # or StaticAnchors({name: AgentIdentityRead})
-    replay=RedisReplay(redis) ,                                              # or InMemoryReplay() for a single process
+    replay=RedisReplay(redis),  # a synchronous redis.Redis; or InMemoryReplay() for one process
     identity_required=True,
     leeway_seconds=60,
 )
@@ -34,7 +34,8 @@ if not admission.ok:
     return 403, {"error": {"code": "not_admitted", "message": admission.reason, "details": admission.details}}
 ```
 
-`admit()` does no I/O. `Admission` is `(ok: bool, reason: str | None, grant: VerifiedGrant | None,
+`admit()` is synchronous and does no I/O except claiming a transaction token in the replay store:
+in an async server, run a privileged call's `admit()` in a thread. `Admission` is `(ok: bool, reason: str | None, grant: VerifiedGrant | None,
 identity: VerifiedIdentity | None, transaction: VerifiedTransaction | None)`.
 
 ## Checks, in order, all mandatory
@@ -63,7 +64,7 @@ A refusal at any step stops the sequence; `reason` names the step.
 |---|---|
 | `TOOL_NOT_PROTECTED` | The tool is in neither `tools` nor `privileged`. |
 | `TOOL_PRIVILEGE_MISMATCH` | A tool listed in `tools` was called with a transaction token, so its manifest marks it privileged. |
-| `PRIVILEGED_TOOL_PAUSED` | A privileged tool asked for input. Answering means calling again, and its transaction token works once. |
+| `PRIVILEGED_TOOL_PAUSED` | A privileged tool asked for input. Answering means calling again, and its transaction token works once. The tool has already run as far as the pause. |
 
 `examples/mcp-server/README.md` covers what it does not protect.
 
