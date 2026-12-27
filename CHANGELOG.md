@@ -6,6 +6,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+No database migration, and embedded stores created by 0.5.0 still open.
+
 ### Added
 
 - **Protect an MCP server with one import.** `agentic_auth.mcp.RequireGrant`
@@ -21,9 +25,8 @@ versioning](https://semver.org/spec/v2.0.0.html).
   is dispatched. An injected instruction in a knowledge-base article leads to
   `terminate_account`, which is refused as `TAINTED_INTO_PRIVILEGED` and never reaches the
   tool. `examples/mcp-server` protects an MCP server built with the official Python SDK,
-  using `RequireGrant`, and shows it refusing a missing grant, a
-  stolen grant, a grant for another tool, changed arguments and a replayed transaction
-  token. Both run offline with no API key: `pip install 'authzai[examples]'`.
+  using `RequireGrant`, and shows it refusing a missing grant, a stolen grant, a grant for
+  another tool, changed arguments and a replayed transaction token. Both run offline with no API key: `pip install 'authzai[examples]'`.
 
 - **Check a manifest without storing it.** `POST /v1/manifests?dry_run=true` runs the same
   validation, capability discovery and reconciliation as a submission, then stops: no
@@ -398,7 +401,8 @@ First public release.
   calls include an edge its manifests never declared.
 - **Offline verifier library** (`app.verify`) — installable with `pyjwt[crypto]` alone.
 
-[Unreleased]: https://github.com/xinweiiiii/agentic-auth/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/xinweiiiii/authzAI/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/xinweiiiii/authzAI/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/xinweiiiii/agentic-auth/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/xinweiiiii/agentic-auth/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/xinweiiiii/agentic-auth/compare/v0.2.1...v0.3.0
