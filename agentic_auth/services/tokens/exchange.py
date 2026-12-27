@@ -27,7 +27,7 @@ from agentic_auth.repositories import audit_decisions as audit_repo
 from agentic_auth.schemas.authorize import AuthorizeRequest, DenyReason, Taint
 from agentic_auth.schemas.token import TokenExchangeRequest, TokenExchangeResponse
 from agentic_auth.services import policy_loader
-from agentic_auth.services.anchors import AnchorCache
+from agentic_auth.services.anchors import AnchorReader
 from agentic_auth.services.metrics import get_metrics
 from agentic_auth.services.pdp import Decision, decide
 from agentic_auth.services.revocation import RevocationService
@@ -162,7 +162,9 @@ class TokenExchangeService:
             taint=taint,
             guarantee=Guarantee.FULL,
         )
-        revoked = await RevocationService(AnchorCache(redis)).revoked_set(db, redis)
+        revoked = await RevocationService(AnchorReader(redis)).revoked_on(
+            db, subject, body.resource
+        )
         decision = decide(
             policy,
             request,
@@ -256,7 +258,7 @@ class TokenExchangeService:
         """Verify the actor_token against the holder's live anchor. Returns ``False`` when
         the holder has no live anchor (recorded as AGENT_NOT_ENROLLED by the caller); raises
         ``ExchangeRefused`` for a missing or bad actor_token."""
-        anchor = await AnchorCache(redis).current(db, holder)
+        anchor = await AnchorReader(redis).current(db, holder)
         if anchor is None or anchor.status != "enrolled" or anchor.jwks is None:
             return False
         metrics = get_metrics()

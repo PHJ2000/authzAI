@@ -267,7 +267,7 @@ async def test_the_revocation_list_pages(client, admin_headers, enrolled) -> Non
     }
 
 
-async def test_the_revoked_set_is_rebuilt_from_the_table_after_a_redis_flush(
+async def test_a_revocation_survives_a_redis_flush(
     client, admin_headers, consent, enrolled, redis_client
 ) -> None:
     session = await consent(scope=BANK_ASSISTANT, user_sub=USER)
@@ -275,7 +275,7 @@ async def test_the_revoked_set_is_rebuilt_from_the_table_after_a_redis_flush(
         client, session["root_grant"], target=f"agent://{BALANCE_AGENT}", data_class="account.read"
     )
     await revoke(client, admin_headers, enrolled.ids[BALANCE_AGENT])
-    await redis_client.flushdb()  # loses the set AND the ready flag
+    await redis_client.flushdb()
     d = (await authorize(client, t1, target=READ_BALANCE, data_class="account.read")).json()
     assert d["reason"] == DenyReason.AGENT_REVOKED.value  # the table is the source of truth
 
@@ -294,4 +294,108 @@ async def test_delegating_to_a_revoked_agent_is_refused_and_recorded(
         )
     ).json()
     assert d["outcome"] == "deny" and d["reason"] == DenyReason.AGENT_REVOKED.value
+    assert d["recorded"] is True
+
+
+# -- a Redis that missed the revocation --------------------------------------------------
+
+
+@pytest.fixture
+async def redis_rewind():
+    """Take Redis back to an earlier moment while the database moves on. However Redis missed
+    a change (a failed write, a crash between the two writes, a restored snapshot), this is
+    the state it leaves behind."""
+    from redis.asyncio import from_url
+
+    from agentic_auth.config import get_settings
+
+    raw = from_url(get_settings().redis_url)
+
+    async def snapshot():
+        return {key: await raw.dump(key) async for key in raw.scan_iter()}
+
+    async def restore(saved) -> None:
+        await raw.flushdb()
+        for key, value in saved.items():
+            await raw.restore(key, 60_000, value)
+
+    yield snapshot, restore
+    await raw.aclose()
+
+
+async def test_a_revocation_redis_never_saw_still_refuses_authorize_and_exchange(
+    client, admin_headers, consent, enrolled, redis_rewind
+) -> None:
+    snapshot, restore = redis_rewind
+    session = await consent(scope=BANK_ASSISTANT, user_sub=USER)
+    _, t1 = await hop(
+        client, session["root_grant"], target=f"agent://{BALANCE_AGENT}", data_class="account.read"
+    )
+    early = (await authorize(client, t1, target=READ_BALANCE, data_class="account.read")).json()
+    assert early["outcome"] == "allow"
+
+    before = await snapshot()
+    assert (await revoke(client, admin_headers, enrolled.ids[BALANCE_AGENT])).status_code == 200
+    await restore(before)
+
+    d = (await authorize(client, t1, target=READ_BALANCE, data_class="account.read")).json()
+    assert d["outcome"] == "deny" and d["reason"] == DenyReason.AGENT_REVOKED.value
+    r = await exchange(
+        client, t1, resource=READ_BALANCE, scope="account.read", action_id=early["action_id"]
+    )
+    assert r.status_code == 403 and r.json()["reason"] == DenyReason.AGENT_REVOKED.value
+
+
+async def test_a_revocation_redis_never_saw_still_shows_in_the_identity_read(
+    client, admin_headers, enrolled, redis_rewind
+) -> None:
+    """What a resource server bootstraps its offline verifier from."""
+    snapshot, restore = redis_rewind
+    url = f"/v1/identity/agents/{SUPPORT_AGENT}"
+    assert (await client.get(url, headers=admin_headers)).json()["status"] == "enrolled"
+
+    before = await snapshot()
+    await revoke(client, admin_headers, enrolled.ids[SUPPORT_AGENT])
+    await restore(before)
+
+    identity = (await client.get(url, headers=admin_headers)).json()
+    assert identity["status"] == "revoked" and identity["revoked"] is True
+
+
+async def test_a_replaced_key_is_refused_when_redis_never_saw_the_new_one(
+    client, admin_headers, enrolled, principal_assertion_for, redis_rewind
+) -> None:
+    """Enrolling a new key revokes the old one, so the same rule holds."""
+    snapshot, restore = redis_rewind
+    url = f"/v1/identity/agents/{SUPPORT_AGENT}"
+    assert (await client.get(url, headers=admin_headers)).json()["trust_anchor_version"] == 1
+
+    before = await snapshot()
+    await enrolled.sdk.enroll(
+        enrolled.ids[SUPPORT_AGENT],
+        key=AgentKey.generate(),
+        agent_name=SUPPORT_AGENT,
+        principal_assertion=principal_assertion_for(SUPPORT_AGENT),
+    )
+    await restore(before)
+
+    assert (await client.get(url, headers=admin_headers)).json()["trust_anchor_version"] == 2
+
+
+async def test_unreadable_revocation_state_refuses_the_call_and_records_it(
+    client, admin_headers, consent, enrolled, monkeypatch
+) -> None:
+    from agentic_auth.repositories import agents as agents_repo
+
+    async def unreadable(*_args, **_kwargs):
+        raise ConnectionError("database went away")
+
+    session = await consent(scope=BANK_ASSISTANT, user_sub=USER)
+    monkeypatch.setattr(agents_repo, "revoked_names", unreadable)
+    r = await authorize(
+        client, session["root_grant"], target=KB_SEARCH_TOOL, data_class="kb.public"
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["outcome"] == "deny" and d["reason"] == DenyReason.PDP_UNAVAILABLE.value
     assert d["recorded"] is True

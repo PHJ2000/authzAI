@@ -12,7 +12,7 @@ from redis.asyncio import Redis
 from agentic_auth import runtime
 from agentic_auth.config import get_settings
 from agentic_auth.redis import get_redis
-from agentic_auth.services.anchors import AnchorCache
+from agentic_auth.services.anchors import AnchorReader
 from agentic_auth.services.audit import AuditService
 from agentic_auth.services.chain_query import ChainQueryService
 from agentic_auth.services.discovery import DiscoveryClient
@@ -78,18 +78,18 @@ def get_transaction_service() -> TransactionService:
     return TransactionService(tokens=get_token_profile(), sessions=get_session_service())
 
 
-def get_anchor_cache(redis: Redis = Depends(get_redis_dep)) -> AnchorCache:  # noqa: B008
-    return AnchorCache(redis)
+def get_anchor_reader(redis: Redis = Depends(get_redis_dep)) -> AnchorReader:  # noqa: B008
+    return AnchorReader(redis)
 
 
 def get_enrollment_service(
-    anchors: AnchorCache = Depends(get_anchor_cache),  # noqa: B008
+    anchors: AnchorReader = Depends(get_anchor_reader),  # noqa: B008
 ) -> EnrollmentService:
     return EnrollmentService(binder=PrincipalBinder(), anchors=anchors)
 
 
 def get_revocation_service(
-    anchors: AnchorCache = Depends(get_anchor_cache),  # noqa: B008
+    anchors: AnchorReader = Depends(get_anchor_reader),  # noqa: B008
 ) -> RevocationService:
     return RevocationService(anchors)
 
@@ -117,7 +117,7 @@ SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
 TokenExchangeServiceDep = Annotated[TokenExchangeService, Depends(get_token_exchange_service)]
 AuditServiceDep = Annotated[AuditService, Depends(get_audit_service)]
 TransactionServiceDep = Annotated[TransactionService, Depends(get_transaction_service)]
-AnchorCacheDep = Annotated[AnchorCache, Depends(get_anchor_cache)]
+AnchorReaderDep = Annotated[AnchorReader, Depends(get_anchor_reader)]
 EnrollmentServiceDep = Annotated[EnrollmentService, Depends(get_enrollment_service)]
 RevocationServiceDep = Annotated[RevocationService, Depends(get_revocation_service)]
 ChainQueryServiceDep = Annotated[ChainQueryService, Depends(get_chain_query_service)]

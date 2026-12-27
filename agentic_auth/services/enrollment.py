@@ -41,7 +41,7 @@ from agentic_auth.schemas.identity import (
     EnrollOutcome,
     IdentityDocument,
 )
-from agentic_auth.services.anchors import AnchorCache, thumbprint
+from agentic_auth.services.anchors import AnchorReader, thumbprint
 from agentic_auth.services.enrollment_rules import (
     Bound,
     EnrollDecision,
@@ -76,7 +76,7 @@ def _doc_hash(doc: IdentityDocument) -> str:
 
 
 class EnrollmentService:
-    def __init__(self, binder: PrincipalBinder, anchors: AnchorCache) -> None:
+    def __init__(self, binder: PrincipalBinder, anchors: AnchorReader) -> None:
         self._binder = binder
         self._anchors = anchors
 

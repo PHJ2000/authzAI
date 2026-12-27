@@ -375,8 +375,7 @@ async def granted_classes(
     """What a human has approved for this session, for the decision to read.
 
     Redis is the read path; the table is the truth. On a cache miss the set is rebuilt
-    from ``step_up_grants``, mirroring how ``RevocationService.rebuild()`` restores the
-    revoked set — a flushed cache must never silently narrow OR widen a session.
+    from ``step_up_grants`` — a flushed cache must never silently narrow OR widen a session.
 
     A failure here returns the empty set, which refuses a hop that a grant would have
     allowed. That is the safe direction: the caller sees the original refusal again and

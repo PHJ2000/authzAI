@@ -251,17 +251,11 @@ class EmbeddedControlPlane:
         test_idp = _idp.TestIdp()
 
         from agentic_auth.main import create_app
-        from agentic_auth.services.anchors import AnchorCache
-        from agentic_auth.services.revocation import RevocationService
 
         with use_runtime(runtime):
             router.mount(HOST, create_app(runtime))
             router.mount(CAPABILITIES, capability_app(capabilities))
             router.mount(_idp.HOST, test_idp.app())
-            # What the server's startup does: rebuild the revoked-agents set from the table,
-            # so a durable store reopened with an empty Redis is never more permissive.
-            async with runtime.sessionmaker() as session:
-                await RevocationService(AnchorCache(runtime.redis)).rebuild(session, runtime.redis)
 
         return cls(runtime=runtime, store=handle, router=router, idp=test_idp)
 

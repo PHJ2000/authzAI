@@ -6,6 +6,22 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **A revoked agent could keep working if Redis missed the revocation.** Decisions read revoked
+  agents from a copy in Redis. If that one write failed, or Redis was restored from an older
+  snapshot, `POST /v1/agents/{id}/revoke` answered `revoked` while the agent's calls were still
+  allowed, until the control plane restarted. Affects 0.7.0 and earlier. Every authorize and
+  exchange now reads the database, and refuses with `PDP_UNAVAILABLE` if it can't.
+
+- **A replaced or revoked signing key could stay trusted in the same way.** The identity record
+  used for proof of possession, and the one verifiers load at
+  `GET /v1/identity/agents/{name}`, came from a Redis copy that never expired. It now comes from
+  the database.
+
+  Upgrade every control plane instance. No database migration. If you revoked an agent or replaced
+  a key on an earlier version, upgrading is enough for it to take effect.
+
 ## [0.7.0] - 2026-12-27
 
 No database migration, and embedded stores created by 0.5.0 and 0.6.0 still open.
