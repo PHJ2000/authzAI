@@ -6,6 +6,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+No database migration, and embedded stores created by 0.5.0 and 0.6.0 still open.
+
 ### Added
 
 - **Guard every tool of a LangGraph or LangChain agent.** `agentic_auth.langgraph.GuardTools`
@@ -431,7 +435,8 @@ First public release.
   calls include an edge its manifests never declared.
 - **Offline verifier library** (`app.verify`) — installable with `pyjwt[crypto]` alone.
 
-[Unreleased]: https://github.com/xinweiiiii/authzAI/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/xinweiiiii/authzAI/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/xinweiiiii/authzAI/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/xinweiiiii/authzAI/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/xinweiiiii/agentic-auth/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/xinweiiiii/agentic-auth/compare/v0.3.0...v0.4.0
