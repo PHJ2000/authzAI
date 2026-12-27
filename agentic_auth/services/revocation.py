@@ -1,10 +1,10 @@
 """Revocation: cut an agent off, and everything built on it.
 
-One transaction flips the live anchor's ``revoked_at`` and the agent's status; then the
-anchor cache entry is deleted and the name is added to the ``revoked_agents`` set that
-``decide()`` consults on every hop. The set is a cache of ``agents.status = 'revoked'``,
-rebuilt at startup, so a flushed Redis can only make the control plane slower, never more
-permissive: a miss falls back to the database.
+One transaction flips the live anchor's ``revoked_at`` and the agent's status. That commit is
+the revocation: every later decision reads the table (:meth:`RevocationService.revoked_on`).
+
+Redis is still told, but only for control planes on 0.7.0 or earlier that share it during a
+rolling upgrade. They decide from its ``revoked_agents`` set; nothing in this version reads it.
 """
 
 from __future__ import annotations
@@ -27,17 +27,17 @@ from agentic_auth.schemas.identity import (
     RevokeOutcome,
 )
 from agentic_auth.services.acting_admin import ActingAdmin, recorded_by
-from agentic_auth.services.anchors import AnchorCache
+from agentic_auth.services.anchors import AnchorReader
 from agentic_auth.services.metrics import get_metrics
+from agentic_auth.services.tokens.profile import VerifiedToken
 
 logger = logging.getLogger(__name__)
 
 REVOKED_SET = "revoked_agents"
-REVOKED_READY = "revoked_agents:ready"
 
 
 class RevocationService:
-    def __init__(self, anchors: AnchorCache) -> None:
+    def __init__(self, anchors: AnchorReader) -> None:
         self._anchors = anchors
 
     async def revoke(
@@ -95,38 +95,25 @@ class RevocationService:
 
     # -- the revoked set -----------------------------------------------------------------
 
-    async def revoked_set(self, db: AsyncSession, redis: Redis | None) -> frozenset[str]:
-        """Every revoked agent name. Redis first; the database when Redis has no view."""
-        if redis is not None:
-            try:
-                # One round trip for both: this runs on every authorize and every exchange.
-                pipe = redis.pipeline(transaction=False)
-                pipe.get(REVOKED_READY)
-                pipe.smembers(REVOKED_SET)
-                ready, members = await pipe.execute()
-                if ready:
-                    return frozenset(m.decode() if isinstance(m, bytes) else m for m in members)
-            except Exception:
-                logger.warning("revoked set unavailable in redis; reading the database")
-        names = await agents_repo.revoked_names(db)
-        await self._rebuild_into(redis, names)
-        return frozenset(names)
+    async def revoked_on(
+        self, db: AsyncSession, token: VerifiedToken, target: str
+    ) -> frozenset[str]:
+        """The revoked agents this hop involves: anyone on the chain, the holder, or the
+        agent it delegates to.
 
-    async def rebuild(self, db: AsyncSession, redis: Redis | None) -> None:
-        await self._rebuild_into(redis, await agents_repo.revoked_names(db))
-
-    async def _rebuild_into(self, redis: Redis | None, names: set[str]) -> None:
-        if redis is None:
-            return
-        with contextlib.suppress(Exception):
-            pipe = redis.pipeline(transaction=True)
-            pipe.delete(REVOKED_SET)
-            if names:
-                pipe.sadd(REVOKED_SET, *names)
-            pipe.set(REVOKED_READY, "1")
-            await pipe.execute()
+        Read from the table on every decision, never from a cache. A copy can miss a
+        revocation (a failed write, a crash between the two, a restored snapshot) and
+        nothing would notice, so a revoked agent would keep working.
+        """
+        names = {a.removeprefix("agent://") for a in token.act_chain[1:]}
+        if token.holder is not None:
+            names.add(token.holder)
+        if target.startswith("agent://"):
+            names.add(target.removeprefix("agent://"))
+        return await agents_repo.revoked_names(db, names) if names else frozenset()
 
     async def _add_revoked(self, redis: Redis | None, name: str) -> None:
+        """For 0.7.0 and earlier only; see the module docstring."""
         if redis is None:
             return
         with contextlib.suppress(Exception):

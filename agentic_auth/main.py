@@ -53,9 +53,7 @@ from agentic_auth.db import get_engine, get_sessionmaker
 from agentic_auth.observability import logs, surface
 from agentic_auth.redis import get_redis
 from agentic_auth.runtime import Runtime, use_runtime
-from agentic_auth.services.anchors import AnchorCache
 from agentic_auth.services.metrics import exposition_registry, get_metrics
-from agentic_auth.services.revocation import RevocationService
 
 logger = logging.getLogger(__name__)
 
@@ -80,16 +78,14 @@ async def check_database_version(session: Any) -> None:
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Rebuild the revoked-agents set from the database, so a flushed Redis can never make
-    the control plane more permissive than the table."""
+    """Check the database, then start telemetry."""
     try:
         async with get_sessionmaker()() as session:
             await check_database_version(session)
-            await RevocationService(AnchorCache(get_redis())).rebuild(session, get_redis())
     except UnsupportedDatabase:
         raise
     except Exception:  # pragma: no cover - startup without a database (docs builds, tests)
-        logger.warning("could not rebuild the revoked-agents set at startup")
+        logger.warning("could not check the database version at startup")
 
     # Telemetry. Off by default; `setup` never raises, so a missing
     # collector, a missing OTel extra or a missing telemetry key cannot stop the control plane

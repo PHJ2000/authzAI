@@ -11,6 +11,7 @@ audit row.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from collections.abc import Mapping
@@ -152,13 +153,37 @@ async def authorize(
     if not marked.tainted and taint is Taint.UNTRUSTED_EXTERNAL:
         taint_source = "reported" if body.taint is Taint.UNTRUSTED_EXTERNAL else "inherited"
 
-    revoked = await revocations.revoked_set(db, redis)
-    chain_agents = {a.removeprefix("agent://") for a in token.act_chain[1:]}
-    if caller_agent is not None:
-        chain_agents.add(caller_agent)
-    if body.target.startswith("agent://"):
-        chain_agents.add(body.target.removeprefix("agent://"))  # delegating TO a revoked agent
-    revoked_on_chain = frozenset(revoked & chain_agents)
+    try:
+        revoked_on_chain = await revocations.revoked_on(db, token, body.target)
+    except Exception:
+        # Unknown is not "not revoked". Same posture, and same log reduction, as above.
+        logger.warning(
+            "revocation state unreadable",
+            extra=logs.fields(
+                surface.COMPONENT_CONTROL_PLANE,
+                session_id=body.session_id,
+                error_type="RevocationStateUnavailable",
+            ),
+        )
+        # A failed statement leaves the transaction unusable; the record needs a clean one.
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        rendered, _ = await _record(
+            db,
+            audit,
+            body,
+            Decision(
+                outcome="deny",
+                hop=hop,
+                reason=DenyReason.PDP_UNAVAILABLE,
+                message="revocation state could not be read",
+            ),
+            policy_version=session.policy_version,
+            session=session,
+            token=token,
+            headers=request.headers,
+        )
+        return rendered
 
     # -- step-up (Phase 5) -------------------------------------------------------
     # The third decision input of this shape, after taint and the revoked set: loaded

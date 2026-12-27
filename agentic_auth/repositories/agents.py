@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from typing import Any
 
 from sqlalchemy import func, select
@@ -92,6 +93,9 @@ async def set_status(
     return agent
 
 
-async def revoked_names(session: AsyncSession) -> set[str]:
-    rows = (await session.execute(select(Agent.name).where(Agent.status == "revoked"))).scalars()
-    return set(rows)
+async def revoked_names(session: AsyncSession, among: Collection[str]) -> frozenset[str]:
+    """Which of ``among`` are revoked."""
+    rows = await session.execute(
+        select(Agent.name).where(Agent.name.in_(among), Agent.status == "revoked")
+    )
+    return frozenset(rows.scalars())

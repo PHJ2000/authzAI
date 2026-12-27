@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from agentic_auth.api.deps import ActingAdminDep, AdminDep, IdentityReaderDep, SessionDep
-from agentic_auth.api.service_deps import AnchorCacheDep, RedisDep, RevocationServiceDep
+from agentic_auth.api.service_deps import AnchorReaderDep, RedisDep, RevocationServiceDep
 from agentic_auth.errors import NotFoundError, QueryValidationError
 from agentic_auth.repositories import agents as agents_repo
 from agentic_auth.repositories import trust_anchors as anchors_repo
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/v1", tags=["identity"])
     dependencies=[IdentityReaderDep],
 )
 async def get_identity(
-    agent_id: uuid.UUID, db: SessionDep, anchors: AnchorCacheDep
+    agent_id: uuid.UUID, db: SessionDep, anchors: AnchorReaderDep
 ) -> AgentIdentityRead:
     agent = await agents_repo.get_by_id(db, agent_id)
     if agent is None:
@@ -47,7 +47,7 @@ async def get_identity(
     dependencies=[IdentityReaderDep],
 )
 async def get_identity_by_name(
-    agent_name: str, db: SessionDep, anchors: AnchorCacheDep
+    agent_name: str, db: SessionDep, anchors: AnchorReaderDep
 ) -> AgentIdentityRead:
     """The same material as ``/agents/{id}/identity``, addressed by the agent's name.
 

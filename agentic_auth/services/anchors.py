@@ -1,9 +1,9 @@
-"""The current trust anchor per agent, cached in Redis and invalidated on every change.
+"""The current trust anchor per agent, read from the database every time.
 
-``anchor:{agent_name}`` holds the serialized :class:`AgentIdentityRead`; no TTL, because an
-anchor only changes through enrollment and revocation, and both delete the key after
-commit. A cache miss reads the database. Redis being down is a slower read, never a wrong
-one.
+0.7.0 and earlier cached it in Redis under ``anchor:{agent_name}`` with no expiry. A delete
+that never reached Redis left a revoked or replaced key trusted for good, so it is no longer
+cached. The key is still deleted on every change, for control planes on those versions that
+share the Redis during a rolling upgrade.
 """
 
 from __future__ import annotations
@@ -50,32 +50,24 @@ def identity_read(
     )
 
 
-class AnchorCache:
+class AnchorReader:
     def __init__(self, redis: Redis | None) -> None:
         self._redis = redis
 
     async def current(self, db: AsyncSession, agent_name: str) -> AgentIdentityRead | None:
         """The agent's identity material, or ``None`` for an unknown agent."""
-        if self._redis is not None:
-            with contextlib.suppress(Exception):
-                cached = await self._redis.get(anchor_key(agent_name))
-                if cached is not None:
-                    return AgentIdentityRead.model_validate_json(cached)
         agent = await agents_repo.get_by_name(db, agent_name)
         if agent is None:
             return None
         anchor = await anchors_repo.current(db, agent.id)
-        read = identity_read(agent, anchor, as_of=datetime.now(UTC))
-        if self._redis is not None:
-            with contextlib.suppress(Exception):
-                await self._redis.set(anchor_key(agent_name), read.model_dump_json())
-        return read
+        return identity_read(agent, anchor, as_of=datetime.now(UTC))
 
     async def invalidate(self, agent_name: str) -> None:
+        """For 0.7.0 and earlier only; see the module docstring."""
         if self._redis is None:
             return
         with contextlib.suppress(Exception):
             await self._redis.delete(anchor_key(agent_name))
 
 
-__all__ = ["AnchorCache", "anchor_key", "identity_read", "thumbprint"]
+__all__ = ["AnchorReader", "anchor_key", "identity_read", "thumbprint"]
