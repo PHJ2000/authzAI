@@ -6,6 +6,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-27
+
+A security release. Upgrade from any earlier version. No database migration.
+
 ### Security
 
 - **A revoked agent could keep working if Redis missed the revocation.** Decisions read revoked
@@ -19,8 +23,8 @@ versioning](https://semver.org/spec/v2.0.0.html).
   `GET /v1/identity/agents/{name}`, came from a Redis copy that never expired. It now comes from
   the database.
 
-  Upgrade every control plane instance. No database migration. If you revoked an agent or replaced
-  a key on an earlier version, upgrading is enough for it to take effect.
+  Upgrade every control plane instance. If you revoked an agent or replaced a key on an earlier
+  version, upgrading is enough for it to take effect.
 
 ## [0.7.0] - 2026-12-27
 
@@ -451,7 +455,8 @@ First public release.
   calls include an edge its manifests never declared.
 - **Offline verifier library** (`app.verify`) — installable with `pyjwt[crypto]` alone.
 
-[Unreleased]: https://github.com/xinweiiiii/authzAI/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/xinweiiiii/authzAI/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/xinweiiiii/authzAI/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/xinweiiiii/authzAI/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/xinweiiiii/authzAI/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/xinweiiiii/agentic-auth/compare/v0.4.0...v0.5.0
