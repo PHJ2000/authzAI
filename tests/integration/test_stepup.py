@@ -17,7 +17,9 @@ from tests.conftest import ADMIN_TOKEN
 from tests.fixtures.bank import (
     BALANCE_AGENT,
     BANK_ASSISTANT,
+    KB_SEARCH_TOOL,
     SUPPORT_AGENT,
+    TERMINATE_ACCOUNT,
     USER,
     bank_docs,
 )
@@ -101,6 +103,43 @@ async def test_the_refusal_carries_a_challenge(client, admin_headers, granular) 
     assert challenge["data_class"] == WITHHELD_CLASS
     assert challenge["target"] == f"agent://{SUPPORT_AGENT}"
     assert challenge["reason"] == "SCOPE_NOT_CONSENTED"
+
+
+async def test_a_tool_call_by_the_first_agent_carries_a_challenge(
+    client, admin_headers, granular
+) -> None:
+    """The ceiling is the acting agent's. The request's ``caller`` is whoever delegated to it:
+    here the human, who has no manifest, so no challenge was ever offered."""
+    session = await _consented_session(client, admin_headers, CONSENTED)
+
+    decision = (
+        await authorize(
+            client, session["root_grant"], target=KB_SEARCH_TOOL, data_class="kb.public"
+        )
+    ).json()
+
+    assert decision["reason"] == "SCOPE_NOT_CONSENTED"
+    assert decision["step_up"] is not None
+    assert decision["step_up"]["data_class"] == "kb.public"
+
+
+async def test_a_tool_call_by_a_delegated_agent_carries_a_challenge(
+    client, admin_headers, granular
+) -> None:
+    """``account.write`` is declared for support-agent, not for balance-agent, its delegator."""
+    session = await _consented_session(client, admin_headers, [*CONSENTED, WITHHELD_CLASS])
+    _, t1 = await hop(
+        client, session["root_grant"], target=f"agent://{BALANCE_AGENT}", data_class="account.read"
+    )
+    _, t2 = await hop(client, t1, target=f"agent://{SUPPORT_AGENT}", data_class=WITHHELD_CLASS)
+
+    decision = (
+        await authorize(client, t2, target=TERMINATE_ACCOUNT, data_class="account.write")
+    ).json()
+
+    assert decision["reason"] == "SCOPE_NOT_CONSENTED"
+    assert decision["step_up"] is not None
+    assert decision["step_up"]["data_class"] == "account.write"
 
 
 async def test_approval_lets_the_original_task_finish(client, admin_headers, granular) -> None:

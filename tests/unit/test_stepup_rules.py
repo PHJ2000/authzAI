@@ -126,5 +126,5 @@ def test_a_delegation_is_checked_for_the_delegate() -> None:
     assert holder_of("agent://kb-search", "orchestrator") == "kb-search"
 
 
-def test_a_tool_call_is_checked_for_the_caller() -> None:
+def test_a_tool_call_is_checked_for_the_acting_agent() -> None:
     assert holder_of("mcp://kb.internal/search", "orchestrator") == "orchestrator"
