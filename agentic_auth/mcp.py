@@ -30,6 +30,7 @@ require_extra("agentic_auth.mcp", "mcp", "mcp")
 
 import logging
 from collections.abc import Iterable, Mapping
+from contextvars import ContextVar
 from typing import Any
 
 from mcp.server import ServerRequestContext
@@ -37,11 +38,24 @@ from mcp.server.context import CallNext, HandlerResult
 from mcp.types import CallToolResult, TextContent
 from mcp_types.methods import is_input_required
 
-from agentic_auth.verify import Verifier
+from agentic_auth.verify import Admission, Verifier
 
 logger = logging.getLogger(__name__)
 
 _TXN_TOKEN = "txn-token"
+_admission: ContextVar[Admission] = ContextVar("agentic_auth_mcp_admission")
+
+
+def current_admission() -> Admission:
+    """Who is calling, from inside a tool: ``current_admission().grant.sub`` is the user and
+    ``.grant.act_chain`` the user followed by each agent. Use it for checks a grant does not
+    make, such as whether the account belongs to that user."""
+    try:
+        return _admission.get()
+    except LookupError:
+        raise RuntimeError(
+            "current_admission() works only inside a tool call admitted by RequireGrant"
+        ) from None
 
 
 class RequireGrant:
@@ -117,7 +131,11 @@ class RequireGrant:
         if not admission.ok:
             return _refusal(admission.reason or "NOT_ADMITTED", admission.detail or "")
 
-        result = await call_next(ctx)
+        token = _admission.set(admission)
+        try:
+            result = await call_next(ctx)
+        finally:
+            _admission.reset(token)
         if privileged and is_input_required(result):
             # The client would answer by calling again with the same transaction token, which
             # is now spent. Say so here rather than let it fail as a replay.
@@ -154,4 +172,4 @@ def _refusal(reason: str, detail: str) -> CallToolResult:
     )
 
 
-__all__ = ["RequireGrant"]
+__all__ = ["RequireGrant", "current_admission"]

@@ -8,6 +8,7 @@ as privileged, what a refusal looks like, and the configuration mistakes it catc
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -16,9 +17,11 @@ import pytest
 
 pytest.importorskip("mcp")
 
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
 from mcp.types import InputRequiredResult
 
-from agentic_auth.mcp import RequireGrant
+from agentic_auth.mcp import RequireGrant, current_admission
 from agentic_auth.verify import Admission
 
 SERVER = "accounts.internal"
@@ -239,3 +242,69 @@ async def test_a_server_name_may_carry_a_port() -> None:
 def test_an_override_for_an_unlisted_tool_is_an_error() -> None:
     with pytest.raises(ValueError, match="read_balence"):
         guard(targets={"read_balence": "mcp://bank/balance"})
+
+
+# -- who is calling ----------------------------------------------------------------------
+
+
+async def test_a_tool_can_read_who_is_calling() -> None:
+    admission = Admission(ok=True)
+    seen: list[Admission] = []
+
+    async def tool(_ctx: Any) -> Any:
+        seen.append(current_admission())
+        return RESULT
+
+    await guard(StubVerifier(admission))(request(), tool)
+    assert seen[0] is admission
+
+
+async def test_concurrent_calls_see_their_own_admission() -> None:
+    """Both calls are inside the tool at once before either looks."""
+    both_inside = asyncio.Barrier(2)
+
+    async def call(admission: Admission) -> Admission:
+        seen: list[Admission] = []
+
+        async def tool(_ctx: Any) -> Any:
+            await both_inside.wait()
+            seen.append(current_admission())
+            return RESULT
+
+        await guard(StubVerifier(admission))(request(), tool)
+        return seen[0]
+
+    alice, bob = Admission(ok=True, detail="alice"), Admission(ok=True, detail="bob")
+    async with asyncio.timeout(5):
+        seen = await asyncio.gather(call(alice), call(bob))
+    assert seen[0] is alice
+    assert seen[1] is bob
+
+
+async def test_a_sync_tool_sees_the_admission() -> None:
+    """The SDK runs a plain ``def`` tool in a worker thread."""
+    verifier = StubVerifier(Admission(ok=True, detail="alice"))
+    server = MCPServer("accounts", log_level=None, middleware=[guard(verifier)])
+
+    @server.tool()
+    def read_balance() -> str:
+        return str(current_admission().detail)
+
+    async with Client(server) as client:
+        result = await client.call_tool("read_balance", {})
+    assert result.content[0].text == "alice"
+
+
+async def test_there_is_no_admission_outside_a_call() -> None:
+    async def broken(_ctx: Any) -> Any:
+        raise LookupError("the tool failed")
+
+    with pytest.raises(RuntimeError, match="RequireGrant"):
+        current_admission()
+    await guard()(request(), Tool())
+    with pytest.raises(RuntimeError, match="RequireGrant"):
+        current_admission()
+    with pytest.raises(LookupError, match="the tool failed"):
+        await guard()(request(), broken)
+    with pytest.raises(RuntimeError, match="RequireGrant"):
+        current_admission()
