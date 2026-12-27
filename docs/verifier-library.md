@@ -54,6 +54,19 @@ identity: VerifiedIdentity | None, transaction: VerifiedTransaction | None)`.
 
 A refusal at any step stops the sequence; `reason` names the step.
 
+## On an MCP server
+
+`agentic_auth.mcp.RequireGrant` (`pip install 'authzai[mcp]'`) calls `admit()` for every
+`tools/call` on a server built with the official MCP Python SDK 2.x. It adds three reasons:
+
+| Reason | When |
+|---|---|
+| `TOOL_NOT_PROTECTED` | The tool is in neither `tools` nor `privileged`. |
+| `TOOL_PRIVILEGE_MISMATCH` | A tool listed in `tools` was called with a transaction token, so its manifest marks it privileged. |
+| `PRIVILEGED_TOOL_PAUSED` | A privileged tool asked for input. Answering means calling again, and its transaction token works once. |
+
+`examples/mcp-server/README.md` covers what it does not protect.
+
 ## Stores
 
 ```python

@@ -1,8 +1,8 @@
 """examples/mcp-server runs as published, offline, and refuses what it says it refuses.
 
 And its server side really is the tool owner's code alone: ``server.py`` imports
-``agentic_auth.verify`` and nothing else from Agentic Auth, which is what lets a tool owner
-install the verifier without the control plane.
+``agentic_auth.mcp`` and ``agentic_auth.verify`` and nothing else from Agentic Auth, which is
+what lets a tool owner install ``authzai[mcp]`` without the control plane.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "mcp-server"
 
 
-def test_the_server_side_imports_only_the_verifier() -> None:
+def test_the_server_side_imports_only_the_middleware_and_the_verifier() -> None:
     tree = ast.parse((EXAMPLE / "server.py").read_text())
     modules = {
         alias.name
@@ -30,7 +30,7 @@ def test_the_server_side_imports_only_the_verifier() -> None:
         for alias in node.names
     } | {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     ours = {m for m in modules if m.split(".")[0] == "agentic_auth"}
-    assert ours == {"agentic_auth.verify"}
+    assert ours == {"agentic_auth.mcp", "agentic_auth.verify"}
 
 
 async def test_the_example_runs_offline_and_admits_only_the_bound_call(monkeypatch) -> None:

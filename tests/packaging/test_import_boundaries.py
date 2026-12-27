@@ -66,3 +66,13 @@ def test_base_install_is_at_most_five_third_party_packages(venv_factory) -> None
     """SC-003. pyjwt, cryptography, cffi, pycparser today."""
     installed = set(venv_factory(None).installed()) - {"pip", "setuptools", "wheel", "authzai"}
     assert len(installed) <= 5, sorted(installed)
+
+
+def test_the_mcp_extra_can_fetch_the_control_planes_keys(venv_factory) -> None:
+    """A deployed MCP server builds its verifier on the Http* stores, which import httpx
+    lazily. The MCP SDK 2.x brings httpx2 instead, so the extra has to name httpx itself."""
+    result = venv_factory("mcp").run(
+        "from agentic_auth.verify import HttpAnchors, HttpJwks\nimport httpx\n"
+        "HttpJwks('https://control-plane.internal/.well-known/jwks.json')"
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
