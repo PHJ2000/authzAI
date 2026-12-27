@@ -35,6 +35,13 @@ BOUNDARIES = [
         id="mcp",
     ),
     pytest.param(
+        "langgraph",
+        ["agentic_auth.langgraph"],
+        # LangChain is needed only for `GuardTools.middleware()`.
+        ("fastapi", "sqlalchemy", "asyncpg", "alembic", "redis", "uvicorn", "mcp", "langchain"),
+        id="langgraph",
+    ),
+    pytest.param(
         "server",
         ["agentic_auth.main", "agentic_auth.cli", "agentic_auth.embedded"],
         (),

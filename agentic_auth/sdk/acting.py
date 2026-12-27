@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 class _Held[T]:
     """A value until its block ends. Copied contexts share this object, not the value."""
 
-    def __init__(self, value: T) -> None:
-        self.value: T | None = value
+    def __init__(self, value: T | None) -> None:
+        self.value = value
 
 
 _context: ContextVar[_Held[HopContext] | None] = ContextVar("agentic_auth_context", default=None)
@@ -38,8 +38,8 @@ _grant: ContextVar[_Held[Grant] | None] = ContextVar("agentic_auth_grant", defau
 
 
 @contextmanager
-def _hold[T](variable: ContextVar[_Held[T] | None], value: T) -> Iterator[None]:
-    held = _Held(value)
+def _hold[T](variable: ContextVar[_Held[T] | None], value: T | None) -> Iterator[None]:
+    held: _Held[T] = _Held(value)
     token = variable.set(held)
     try:
         yield
@@ -96,8 +96,9 @@ def current_grant() -> Grant:
 
 
 @contextmanager
-def holding(grant: Grant) -> Iterator[None]:
-    """For framework adapters: make ``grant`` the current one while a tool runs."""
+def holding(grant: Grant | None) -> Iterator[None]:
+    """For framework adapters: make ``grant`` the current one while a tool runs. ``None`` runs
+    the tool with no grant, hiding any that an enclosing call holds."""
     with _hold(_grant, grant):
         yield
 

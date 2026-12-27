@@ -23,7 +23,6 @@ from typing import Any
 
 from agentic_auth.schemas.authorize import DenyReason, is_recoverable
 
-
 # What an agent is told to do about a refusal. It names no policy, session or source: the text
 # goes to a model, which may be following instructions someone else put in front of it.
 _AGENT_MESSAGES: dict[DenyReason, str] = {
