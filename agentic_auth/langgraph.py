@@ -12,6 +12,8 @@
     with acting_as(session.context()):
         await graph.compile().ainvoke({"messages": [...]})
 
+For a LangChain agent, use ``create_agent(model, tools, middleware=[guard.middleware()])``.
+
 Inside ``read_balance``, ``current_grant().headers()`` are the headers to send. A refused call
 does not run: the model gets the refusal as a failed tool message and carries on. A tool in
 neither list is refused.
@@ -103,6 +105,27 @@ class GuardTools:
         return ToolNode(
             tools, wrap_tool_call=self._refuse_sync, awrap_tool_call=self._call, **options
         )
+
+    def middleware(self) -> Any:
+        """This guard for LangChain's ``create_agent(..., middleware=[...])``. Put it **last**:
+        middleware listed after it could change the arguments once they have been authorized."""
+        try:
+            from langchain.agents.middleware import AgentMiddleware
+        except ImportError as missing:
+            raise ImportError(
+                "GuardTools.middleware() is for LangChain agents: pip install langchain",
+                name="langchain",
+            ) from missing
+        guard = self
+
+        class GuardToolsMiddleware(AgentMiddleware):
+            def wrap_tool_call(self, request: ToolCallRequest, handler: Any) -> _Result:
+                return guard._refuse_sync(request, handler)
+
+            async def awrap_tool_call(self, request: ToolCallRequest, handler: _Handler) -> _Result:
+                return await guard._call(request, handler)
+
+        return GuardToolsMiddleware()
 
     def _refuse_sync(self, request: ToolCallRequest, _execute: Any) -> _Result:
         raise RuntimeError(

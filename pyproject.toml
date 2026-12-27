@@ -121,8 +121,9 @@ dev = [
     "jsonschema",
     "build",
     "twine",
-    # tests/integration/test_examples_{langgraph,mcp_server}.py run the framework examples.
-    "langgraph>=1.3",
+    # The LangGraph adapter's tests and example; LangChain for `GuardTools.middleware()`.
+    "langgraph>=1.3,<2",
+    "langchain>=1.7,<2",
     # tests/embedded/test_walkthrough_notebook.py executes the notebook headless.
     "nbclient>=0.10",
     "ipykernel>=6",
