@@ -33,35 +33,79 @@ seven times, with and without the right credentials:
 
 ## The server side
 
+```bash
+pip install 'authzai[mcp]'
+```
+
 ```python
+from agentic_auth.mcp import RequireGrant
+
 server = MCPServer(
     "accounts",
     middleware=[
-        AdmitToolCalls(
+        RequireGrant(
             verifier,
-            {
-                "read_balance": Protected("mcp://accounts.internal/read_balance"),
-                "terminate_account": Protected(
-                    "mcp://accounts.internal/terminate_account", privileged=True
-                ),
-            },
+            server="accounts.internal",
+            tools=["read_balance"],
+            privileged=["terminate_account"],
         )
     ],
 )
 ```
 
-`AdmitToolCalls` runs `Verifier.admit()` on every `tools/call`, using the HTTP headers and
-the call's arguments. A refused call comes back as a tool error that names the failed
-check, so the agent, or the model driving it, can see why. A tool missing from the mapping
-is refused, so forgetting to protect a tool fails closed. Other MCP methods, such as
-`tools/list`, pass through.
+`RequireGrant` runs `Verifier.admit()` on every `tools/call`, using the HTTP headers and the
+call's arguments. A refused call comes back as a tool error that names the failed check, so
+the agent, or the model driving it, can see why. A tool in neither list is refused, so
+forgetting to classify a tool fails closed.
 
-`server.py` imports `agentic_auth.verify` and nothing else from Agentic Auth. That module
-installs with `pyjwt[crypto]` alone. After `bootstrap()` it verifies offline against the
-control plane's published keys and the agents' pinned identities, with no call back to the
-control plane per request. In a deployment, build the verifier with `HttpJwks`,
-`HttpAnchors` and `RedisReplay` (see `docs/verifier-library.md`). The example takes it from
-`cp.verifier()`.
+A grant for `read_balance` here must be for `mcp://accounts.internal/read_balance`. If a
+manifest names a tool differently, pass `targets={"read_balance": "mcp://..."}`.
+
+Inside a tool, `current_admission()` says who is calling. Use it for checks a grant does not
+make, such as whether the account belongs to the user:
+
+```python
+from agentic_auth.mcp import current_admission
+
+grant = current_admission().grant
+grant.sub  # "user:alice"
+grant.act_chain  # ["user:alice", "agent://account-agent"]
+```
+
+It stops working when the call ends, including in background tasks the tool started. Read it in
+the tool and pass on what they need.
+
+After `bootstrap()` the verifier works offline against the control plane's published keys and
+the agents' pinned identities, with no call back to the control plane per request. In a
+deployment, build it with `HttpJwks`, `HttpAnchors` and `RedisReplay` (see
+`docs/verifier-library.md`). Give `RedisReplay` a synchronous client with a short timeout,
+such as `redis.Redis(host=..., socket_timeout=1)`: it refuses every privileged call if handed
+an asyncio one. The example takes its verifier from `cp.verifier()`.
+
+### Before you rely on it
+
+- **Put `RequireGrant` last in the middleware list.** Middleware after it could change the
+  call once it has been checked.
+- **Install only MCP extensions you trust with your tools.** An extension's own middleware
+  always runs after `RequireGrant`, wherever you list it, and can change the tool or its
+  arguments.
+- **Keep `privileged` in step with your manifests.** A grant does not say whether its tool is
+  privileged. A privileged tool listed under `tools` is refused as `TOOL_PRIVILEGE_MISMATCH`
+  when the caller sends its transaction token, but a caller that leaves the token out gets
+  through on the grant alone.
+- **A privileged tool cannot pause to ask the user for input.** The client would call it again
+  with a transaction token that is already spent, so the call ends as
+  `PRIVILEGED_TOOL_PAUSED`. Whatever the tool did before the pause has happened. Ask before
+  the privileged call, or split the tool in two.
+- **Only tool calls are checked.** Resources, prompts and methods added by extensions pass
+  through.
+- **It needs HTTP.** Over stdio there are no headers to carry a grant, so every tool call is
+  refused.
+- **It cannot share a server with the SDK's own OAuth token check.** Both read the
+  `Authorization` header. For MCP clients that sign in with OAuth, use the connector proxy
+  shown in `examples/mcp-oauth`.
+- It needs `mcp` 2.4 or later. The SDK calls its middleware interface provisional, so
+  `authzai[mcp]` stays below `mcp` 3 and is tested against the oldest and newest 2.x.
 
 ## The agent side
 

@@ -27,6 +27,7 @@ MESSAGE = re.compile(
         ("agentic_auth.embedded", "embedded"),
         ("agentic_auth.main", "server"),
         ("agentic_auth.cli", "drift"),
+        ("agentic_auth.mcp", "mcp"),
     ],
 )
 def test_base_install_names_the_missing_extra(venv_factory, module, extra) -> None:

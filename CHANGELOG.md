@@ -8,12 +8,20 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Protect an MCP server with one import.** `agentic_auth.mcp.RequireGrant`
+  (`pip install 'authzai[mcp]'`) is a middleware for the official MCP Python SDK 2.x that
+  admits a tool call only with a grant, the agent's identity and, for a privileged tool, a
+  transaction token bound to its arguments. A tool in neither of its lists is refused, and
+  so is a privileged tool listed as ordinary, once a caller presents its transaction token.
+  `current_admission()` tells a tool which user and agents are calling. Privileged tools that
+  pause for input, `mcp` 1.x and stdio are not supported: `examples/mcp-server/README.md`.
+
 - **LangGraph and MCP server examples.** `examples/langgraph` runs a three-agent LangGraph
   graph with the `HopContext` in the graph state and every tool call authorized before it
   is dispatched. An injected instruction in a knowledge-base article leads to
   `terminate_account`, which is refused as `TAINTED_INTO_PRIVILEGED` and never reaches the
-  tool. `examples/mcp-server` protects an MCP server built with the official Python SDK: a
-  middleware runs `Verifier.admit()` on every `tools/call`, refusing a missing grant, a
+  tool. `examples/mcp-server` protects an MCP server built with the official Python SDK,
+  using `RequireGrant`, and shows it refusing a missing grant, a
   stolen grant, a grant for another tool, changed arguments and a replayed transaction
   token. Both run offline with no API key: `pip install 'authzai[examples]'`.
 
@@ -30,6 +38,11 @@ versioning](https://semver.org/spec/v2.0.0.html).
   `ManifestCheck` with `.accepted`.
 
 ### Fixed
+
+- **Security: `RedisReplay` accepted an asyncio Redis client and never detected a replay.** The
+  client's unawaited coroutine counted as a first claim every time, so a transaction token
+  could be used again until it expired. It is now refused as `REPLAY_STORE_UNAVAILABLE`. A
+  synchronous `redis.Redis`, as documented on the class, was never affected.
 
 - **Enforcement points refused every call without the `otel` extra.** The sidecar, gateway and
   MCP connector proxy imported OpenTelemetry while adding trace headers to the decision
