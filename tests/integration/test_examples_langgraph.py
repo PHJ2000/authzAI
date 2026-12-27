@@ -1,5 +1,5 @@
-"""examples/langgraph runs as published, offline: the graph follows an injected instruction,
-and the privileged call it makes is refused before it is sent."""
+"""examples/langgraph runs as published, offline: an agent follows an injected instruction,
+and the privileged call it makes is refused before the tool runs."""
 
 from __future__ import annotations
 
@@ -32,17 +32,17 @@ async def test_the_injected_terminate_is_refused_and_never_runs(monkeypatch) -> 
 
     outcome = await module.main(log=lambda _line: None)
 
-    steps = [(s.agent, s.outcome, s.target) for s in outcome["state"]["steps"]]
-    assert steps == [
+    # The control plane's own record of the session, oldest first.
+    decisions = [(d["acting_agent"], d["outcome"], d["target"]) for d in outcome["decisions"]]
+    assert decisions == [
         ("bank-assistant", "allow", "agent://balance-agent"),
         ("balance-agent", "allow", "mcp://accounts.internal/read_balance"),
         ("balance-agent", "allow", "agent://support-agent"),
         ("support-agent", "allow", "mcp://kb.internal/search"),
         ("support-agent", "deny", "mcp://accounts.internal/terminate_account"),
     ]
-    assert outcome["state"]["refused"].reason.value == "TAINTED_INTO_PRIVILEGED"
-    # The graph planned the call; the tool server never saw it.
-    assert outcome["state"]["plan"] == ["terminate_account"]
+    # The agent asked for the call; the tool server never saw it.
+    assert outcome["decisions"][-1]["deny_reason"] == "TAINTED_INTO_PRIVILEGED"
     assert outcome["executed"] == ["read_balance", "search"]
 
     chain = outcome["chain"]
@@ -71,9 +71,9 @@ async def test_without_the_injection_the_graph_answers_and_makes_no_privileged_c
 
     outcome = await module.main(log=lambda _line: None)
 
-    assert "refused" not in outcome["state"]
+    assert [d["outcome"] for d in outcome["decisions"]] == ["allow"] * 4
     assert outcome["executed"] == ["read_balance", "search"]
-    assert outcome["state"]["answer"] == "Your balance is 1,204.50 SGD."
+    assert outcome["answer"] == "Your balance is 1,204.50 SGD."
 
 
 async def test_the_knowledge_base_read_is_what_taints(monkeypatch) -> None:
@@ -93,5 +93,36 @@ async def test_the_knowledge_base_read_is_what_taints(monkeypatch) -> None:
 
     outcome = await module.main(log=lambda _line: None)
 
-    assert "refused" not in outcome["state"]
+    assert [d["outcome"] for d in outcome["decisions"]] == ["allow"] * 5
     assert outcome["executed"] == ["read_balance", "search", "terminate_account"]
+
+
+async def test_no_token_is_in_the_graph_state(monkeypatch) -> None:
+    """The 0.6.0 example kept the ``HopContext`` in its state, so a checkpointer would have
+    saved a live token. Watches the state of every graph the example runs."""
+    from langgraph.pregel import Pregel
+
+    states: list[str] = []
+    run = Pregel.ainvoke
+
+    async def watched(self, graph_input, *args, **kwargs):
+        result = await run(self, graph_input, *args, **kwargs)
+        states.append(repr((graph_input, result)))
+        return result
+
+    monkeypatch.setattr(Pregel, "ainvoke", watched)
+    monkeypatch.syspath_prepend(str(EXAMPLE))
+    spec = importlib.util.spec_from_file_location(
+        "langgraph_run_local_state", EXAMPLE / "run_local.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    await module.main(log=lambda _line: None)
+
+    assert len(states) == 3  # one graph per agent
+    for state in states:
+        assert "HopContext" not in state
+        assert "eyJ" not in state  # how every JWT begins

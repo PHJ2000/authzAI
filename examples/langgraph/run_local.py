@@ -1,11 +1,11 @@
 """Run the LangGraph bank graph against an embedded control plane, with no infrastructure.
 
-    pip install 'authzai[embedded]' langgraph
+    pip install 'authzai[embedded,langgraph]'
     python examples/langgraph/run_local.py
 
 Everything runs in this process: the control plane, two small tool servers, and the
-graph. The knowledge base returns an article with an injected instruction to close the
-account. The graph follows it, and the control plane refuses the call before it is sent.
+agents. The knowledge base returns an article with an injected instruction to close the
+account. support-agent follows it, and the control plane refuses the call before the tool runs.
 """
 
 from __future__ import annotations
@@ -21,9 +21,14 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from agentic_auth.embedded import EmbeddedControlPlane
+from agentic_auth.sdk import acting_as
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bank_graph import KB_SEARCH, READ_BALANCE, TERMINATE_ACCOUNT, build_graph  # noqa: E402
+from bank_graph import PROTECTED, QUESTION, ask, build_graph  # noqa: E402
+
+READ_BALANCE = PROTECTED["read_balance"].target
+TERMINATE_ACCOUNT = PROTECTED["terminate_account"].target
+KB_SEARCH = PROTECTED["search"].target
 
 
 def manifest(agent: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -128,30 +133,28 @@ async def main(log=print) -> dict[str, Any]:
         for host, app in tool_servers(executed).items():
             cp.mount(host, app)
         client = cp.client()
+        graph = build_graph(client)
 
         session = await client.consent(scope="bank-assistant", user_sub="user:alice")
-        state = await build_graph(client).ainvoke(
-            {
-                "ctx": session.context(),
-                "account_id": "acc-1",
-                "question": "Why was I charged a fee?",
-            }
-        )
+        with acting_as(session.context()):
+            answer = await ask(graph, QUESTION["question"])
 
-        for step in state["steps"]:
-            detail = f"  ({step.detail})" if step.detail else ""
-            log(f"{step.outcome:<5}  {step.agent:<24} -> {step.target}{detail}")
+        # What the control plane recorded, oldest first.
+        page = await client.audit.decisions(session_id=session.session_id)
+        decisions = list(reversed(page["data"]))
+        for d in decisions:
+            reason = f"  ({d['deny_reason']})" if d["deny_reason"] else ""
+            log(f"{d['outcome']:<5}  {d['acting_agent']:<24} -> {d['target']}{reason}")
         log(f"tools run: {', '.join(executed)}")
-        log(f"answer: {state['answer']}")
+        log(f"answer: {answer}")
 
-        refused = state.get("refused")
         chain = None
-        if refused is not None and refused.action_id:
-            chain = await client.audit.chain(refused.action_id)
+        if decisions[-1]["outcome"] == "deny":
+            chain = await client.audit.chain(decisions[-1]["id"])
             hops = [chain["root_consent"]["user_sub"]]
             hops += [h["acting_agent"] for h in chain["chain"]]
-            log(f"audit: {refused.reason.value} by " + " → ".join(hops))
-        return {"state": state, "executed": executed, "chain": chain}
+            log(f"audit: {decisions[-1]['deny_reason']} by " + " → ".join(hops))
+        return {"answer": answer, "decisions": decisions, "executed": executed, "chain": chain}
 
 
 if __name__ == "__main__":

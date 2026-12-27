@@ -172,7 +172,9 @@ class StepUpService:
                 [{"loc": ["body", "blocked_action_id"], "msg": f"{reason.value} is final"}],
             )
 
-        holder = stepup_rules.holder_of(row.target, row.caller)
+        # The acting agent, not `caller`, which is whoever delegated to it (the human at hop 1).
+        # Only a row from before the column existed lacks one.
+        holder = stepup_rules.holder_of(row.target, row.acting_agent or row.caller)
         if not stepup_rules.within_ceiling(policy, holder, row.data_class):
             # Refused here rather than at approval time: an operator should learn that a
             # widening is impossible before a human is asked to approve it.

@@ -59,14 +59,14 @@ def ceiling_for(policy: PolicyIndex, holder: str) -> frozenset[str]:
     return frozenset(policy.data_classes_by_agent.get(holder, ()))
 
 
-def holder_of(target: str, caller: str) -> str:
+def holder_of(target: str, acting_agent: str) -> str:
     """Whoever will act on the data class: the delegate if this hop is a delegation,
-    otherwise the caller itself.
+    otherwise the acting agent itself.
 
     The same rule ``decide()`` applies, restated here rather than imported so the service
     cannot accidentally check the ceiling for a different agent than the PDP refused for.
     """
-    return target.removeprefix("agent://") if target.startswith("agent://") else caller
+    return target.removeprefix("agent://") if target.startswith("agent://") else acting_agent
 
 
 __all__ = ["ceiling_for", "holder_of", "recoverable", "widen", "within_ceiling"]

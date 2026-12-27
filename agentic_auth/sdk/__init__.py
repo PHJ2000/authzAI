@@ -35,6 +35,7 @@ from agentic_auth._extras import require_extra
 require_extra("agentic_auth.sdk", "client", "httpx", "pydantic")
 
 from agentic_auth.schemas.authorize import DenyReason, Taint
+from agentic_auth.sdk.acting import acting_as, current_context, current_grant, delegate
 from agentic_auth.sdk.client import (
     AgenticAuthClient,
     CompletedHop,
@@ -85,6 +86,10 @@ __all__ = [
     "AgentKey",
     "PartialOutcome",
     "CompletedHop",
+    "acting_as",
+    "delegate",
+    "current_context",
+    "current_grant",
     # -- decisions and refusals ------------------------------------------------
     "DenyReason",
     "Taint",

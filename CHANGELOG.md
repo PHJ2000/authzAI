@@ -6,6 +6,36 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Guard every tool of a LangGraph or LangChain agent.** `agentic_auth.langgraph.GuardTools`
+  (`pip install 'authzai[langgraph]'`) authorizes each tool call before the tool runs, as a
+  LangGraph `ToolNode` or as middleware for LangChain's `create_agent`. A refused call becomes a
+  failed tool message the model can act on, a tool in neither of its lists is refused, and an
+  optional `on_step_up` asks the user for more consent and tries once more. Async only. What it
+  does not cover: `examples/langgraph/README.md`.
+
+- **Tokens that follow the work.** In `agentic_auth.sdk`, for any framework:
+  `acting_as(session.context())` sets who a block acts for, `delegate(client, "agent://...")`
+  narrows it for another agent, and `current_grant()` is the grant for the tool call in
+  progress. Work left running after a block ends can no longer use its token.
+
+- **Refusals a model can use.** `PolicyDenied.for_agent()` gives the reason, whether asking the
+  user could help, and one instruction, without the challenge, session or policy details.
+
+### Changed
+
+- **The LangGraph example no longer keeps a token in the graph state.** The 0.6.0 version put the
+  `HopContext` there, so a graph copied from it and given a checkpointer or tracing saves live
+  tokens in both. Move to `acting_as` and `delegate`.
+
+### Fixed
+
+- **A refused tool call can now be approved by the user.** With step-up enabled, a tool call
+  refused as `SCOPE_NOT_CONSENTED` came back without its challenge, because the control plane
+  checked the manifest of whoever delegated to the agent instead of the agent's own. Only
+  refused delegations offered one.
+
 ## [0.6.0] - 2026-12-27
 
 No database migration, and embedded stores created by 0.5.0 still open.

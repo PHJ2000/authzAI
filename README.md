@@ -109,6 +109,7 @@ Installs as `authzai`, imports as `agentic_auth`. Pick the part you need:
 |---|---|---|
 | A tool owner verifying incoming calls | `pip install authzai` | `agentic_auth.verify`, offline, with `pyjwt[crypto]` only |
 | Protecting an MCP server you own | `pip install 'authzai[mcp]'` | `agentic_auth.mcp.RequireGrant`, a middleware for the MCP Python SDK 2.x |
+| Building agents with LangGraph or LangChain | `pip install 'authzai[langgraph]'` | `agentic_auth.langgraph.GuardTools`, which authorizes every tool call |
 | An agent calling a control plane | `pip install 'authzai[client]'` | `agentic_auth.sdk` |
 | A CI pipeline checking for drift | `pip install 'authzai[drift]'` | the `agentic-auth` CLI and `agentic_auth.sdk.drift` |
 | Trying it, or testing your agents | `pip install 'authzai[embedded]'` | `agentic_auth.embedded`: the whole control plane in your process, no server |

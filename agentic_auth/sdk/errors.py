@@ -23,6 +23,46 @@ from typing import Any
 
 from agentic_auth.schemas.authorize import DenyReason, is_recoverable
 
+# What an agent is told to do about a refusal. It names no policy, session or source: the text
+# goes to a model, which may be following instructions someone else put in front of it.
+_AGENT_MESSAGES: dict[DenyReason, str] = {
+    DenyReason.OUT_OF_SCOPE: (
+        "You are not permitted to do this. Don't retry it. Continue without it and tell the user."
+    ),
+    DenyReason.HOP_BUDGET_EXCEEDED: (
+        "This task has been passed between too many agents. Don't delegate it further. Return "
+        "what you have to the agent or user that asked."
+    ),
+    DenyReason.EDGE_NOT_IN_DAG: (
+        "You are not permitted to call this tool or agent. Don't retry it. Continue without it "
+        "and tell the user."
+    ),
+    DenyReason.SCOPE_NOT_CONSENTED: (
+        "The user has not agreed to this. Tell them what you need to do and why, and stop until "
+        "they approve it."
+    ),
+    DenyReason.PDP_UNAVAILABLE: (
+        "This could not be authorized because of a system fault. Don't retry it. Tell the user."
+    ),
+    DenyReason.TOKEN_SERVICE_UNAVAILABLE: (
+        "This could not be authorized because of a system fault. Don't retry it. Tell the user."
+    ),
+    DenyReason.AUDIT_UNAVAILABLE: (
+        "This could not be authorized because of a system fault. Don't retry it. Tell the user."
+    ),
+    DenyReason.TAINTED_INTO_PRIVILEGED: (
+        "This action is blocked because the session has read untrusted content. Don't retry it. "
+        "Continue without it and tell the user."
+    ),
+    DenyReason.AGENT_REVOKED: (
+        "Your access has been withdrawn. Stop, and tell the user the task could not be completed."
+    ),
+    DenyReason.AGENT_NOT_ENROLLED: (
+        "You are not registered to do this. Stop, and tell the user the task could not be "
+        "completed."
+    ),
+}
+
 
 class PolicyDenied(Exception):
     """A hop was refused.
@@ -76,6 +116,19 @@ class PolicyDenied(Exception):
         because consent may only widen within the pinned manifest.
         """
         return is_recoverable(self.reason)
+
+    def for_agent(self) -> dict[str, Any]:
+        """This refusal as a tool result for the model, so it can carry on without the call.
+
+        Deliberately leaves out the challenge (whose id completes it), the session, the
+        action id and the policy: those are for your code, on this exception."""
+        return {
+            "error": "not_authorized",
+            "reason": self.reason.value,
+            "retry": False,
+            "ask_user": self.recoverable,
+            "message": _AGENT_MESSAGES[self.reason],
+        }
 
 
 class ControlPlaneUnavailable(Exception):

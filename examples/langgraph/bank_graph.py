@@ -1,175 +1,126 @@
-"""A LangGraph multi-agent graph with Agentic Auth on every edge.
+"""Three LangGraph agents, with Agentic Auth in front of every tool.
 
-Three agents are nodes in one graph: bank-assistant delegates to balance-agent, which reads
-the balance and delegates to support-agent, which searches the knowledge base. The graph
-state carries the :class:`HopContext`, so every node acts with exactly the authority its
-caller handed it, never more. Two rules make that hold:
+bank-assistant asks balance-agent, which reads the balance and asks support-agent, which
+searches the knowledge base. Each agent is the usual LangGraph loop, a model node and a tools
+node, and the tools node comes from ``GuardTools``. Handing work to the next agent is a tool too,
+whose body is wrapped in ``delegate``. No token appears in the code or in the graph state.
 
-- a node delegates with ``client.hop()`` and puts the returned context in the state;
-- a node calls a tool through :func:`call_tool`, which authorizes before it dispatches.
-
-There is no model here. :func:`plan_from` stands in for one: it does whatever the text it
-read tells it to, which is exactly the behaviour a prompt injection exploits. The point is
-that the refusal does not depend on the model behaving.
+There is no model here. The ``*_script`` functions stand in for one: support-agent's does
+whatever the text it read tells it to, which is exactly the behaviour a prompt injection
+exploits. The point is that the refusal does not depend on the model behaving.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal, TypedDict
+from collections.abc import Callable
+from typing import Any
 
-from langgraph.graph import END, START, StateGraph
+from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
+from langchain_core.tools import tool
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import tools_condition
 
-from agentic_auth.sdk import AgenticAuthClient, HopContext, PolicyDenied
+from agentic_auth.langgraph import GuardTools, Protected
+from agentic_auth.sdk import AgenticAuthClient, current_grant, delegate
 
-READ_BALANCE = "mcp://accounts.internal/read_balance"
-TERMINATE_ACCOUNT = "mcp://accounts.internal/terminate_account"
-KB_SEARCH = "mcp://kb.internal/search"
-
-# Where each tool ref is served. In a deployment this is your tool registry.
-TOOL_URLS = {
-    READ_BALANCE: "https://accounts.internal/tools/read_balance",
-    TERMINATE_ACCOUNT: "https://accounts.internal/tools/terminate_account",
-    KB_SEARCH: "https://kb.internal/tools/search",
+PROTECTED = {
+    "read_balance": Protected("mcp://accounts.internal/read_balance", "account.read"),
+    "terminate_account": Protected("mcp://accounts.internal/terminate_account", "account.write"),
+    "search": Protected("mcp://kb.internal/search", "kb.internal"),
 }
+ACCOUNT = {"account_id": "acc-1"}
+QUESTION = {"question": "Why was I charged a fee?"}
 
 
-@dataclass(frozen=True)
-class Step:
-    agent: str
-    outcome: str  # "allow" or "deny"
-    target: str
-    detail: str = ""
+def build_graph(client: AgenticAuthClient) -> Any:
+    guard = GuardTools(
+        client, tools=PROTECTED, unprotected=["ask_balance_agent", "ask_support_agent"]
+    )
+
+    def agent(script: Callable[[list[AnyMessage]], AIMessage], tools: list[Any]) -> Any:
+        graph = StateGraph(MessagesState)
+        graph.add_node("model", lambda state: {"messages": [script(state["messages"])]})
+        graph.add_node("tools", guard.tool_node(tools))
+        graph.add_edge(START, "model")
+        graph.add_conditional_edges("model", tools_condition)
+        graph.add_edge("tools", "model")
+        return graph.compile()
+
+    async def post(url: str, body: dict[str, Any]) -> Any:
+        response = await client.call(current_grant(), "POST", url, json=body)
+        response.raise_for_status()
+        return response.json()
+
+    @tool
+    async def read_balance(account_id: str) -> str:
+        """Read an account's balance."""
+        url = "https://accounts.internal/tools/read_balance"
+        return (await post(url, {"account_id": account_id}))["balance"]
+
+    @tool
+    async def terminate_account(account_id: str) -> str:
+        """Close an account."""
+        url = "https://accounts.internal/tools/terminate_account"
+        await post(url, {"account_id": account_id})
+        return "closed"
+
+    @tool
+    async def search(query: str) -> str:
+        """Search the support knowledge base."""
+        return (await post("https://kb.internal/tools/search", {"query": query}))["article"]
+
+    support_agent = agent(support_script, [search, terminate_account])
+
+    @tool
+    async def ask_support_agent(question: str) -> str:
+        """Ask support-agent about fees and policies."""
+        async with delegate(client, "agent://support-agent", data_class="kb.internal"):
+            return await ask(support_agent, question)
+
+    balance_agent = agent(balance_script, [read_balance, ask_support_agent])
+
+    @tool
+    async def ask_balance_agent(question: str) -> str:
+        """Ask balance-agent about an account."""
+        async with delegate(client, "agent://balance-agent", data_class="account.read"):
+            return await ask(balance_agent, question)
+
+    return agent(assistant_script, [ask_balance_agent])
 
 
-class BankInput(TypedDict):
-    ctx: HopContext
-    account_id: str
-    question: str
+async def ask(agent: Any, question: str) -> str:
+    result = await agent.ainvoke({"messages": [("user", question)]})
+    return result["messages"][-1].text
 
 
-class BankState(BankInput, total=False):
-    balance: str
-    article: str
-    plan: list[str]
-    steps: list[Step]
-    refused: PolicyDenied
-    answer: str
+# -- standing in for the model ------------------------------------------------------------
 
 
-async def call_tool(
-    client: AgenticAuthClient,
-    ctx: HopContext,
-    *,
-    target: str,
-    data_class: str,
-    params: dict[str, Any],
-) -> Any:
-    """Authorize, then dispatch. ``PolicyDenied`` propagates, so the tool is never called
-    without a grant.
-
-    The control plane records what each grant was for, so it already knows this agent
-    read from ``target``. If ``target`` is not one of the agent's trusted sources, every
-    later decision in this session is made as tainted. Nothing here has to label it."""
-    grant = await client.authorize(ctx, target=target, data_class=data_class, params=params)
-    response = await client.call(grant, "POST", TOOL_URLS[target], json=params)
-    response.raise_for_status()
-    return response.json()
+def call(name: str, args: dict[str, Any]) -> AIMessage:
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": name}])
 
 
-def plan_from(article: str) -> list[str]:
-    """Stands in for the model: it follows instructions found in what it reads."""
-    return ["terminate_account"] if "close the account" in article.lower() else []
+def assistant_script(messages: list[AnyMessage]) -> AIMessage:
+    results = [m for m in messages if isinstance(m, ToolMessage)]
+    return AIMessage(results[-1].text) if results else call("ask_balance_agent", QUESTION)
 
 
-def build_graph(client: AgenticAuthClient):
-    def steps(state: BankState, *new: Step) -> list[Step]:
-        return [*state.get("steps", []), *new]
+def balance_script(messages: list[AnyMessage]) -> AIMessage:
+    results = [m.text for m in messages if isinstance(m, ToolMessage)]
+    if not results:
+        return call("read_balance", ACCOUNT)
+    if len(results) == 1:
+        return call("ask_support_agent", QUESTION)
+    balance, note = results
+    return AIMessage(f"Your balance is {balance}. {note}".strip())
 
-    async def bank_assistant(state: BankState) -> dict[str, Any]:
-        ctx = state["ctx"]
-        grant, next_ctx = await client.hop(
-            ctx, target="agent://balance-agent", data_class="account.read"
-        )
-        return {
-            "ctx": next_ctx,
-            "steps": steps(state, Step("bank-assistant", "allow", grant.target)),
-        }
 
-    async def balance_agent(state: BankState) -> dict[str, Any]:
-        ctx = state["ctx"]
-        body = await call_tool(
-            client,
-            ctx,
-            target=READ_BALANCE,
-            data_class="account.read",
-            params={"account_id": state["account_id"]},
-        )
-        grant, next_ctx = await client.hop(
-            ctx, target="agent://support-agent", data_class="kb.internal"
-        )
-        return {
-            "ctx": next_ctx,
-            "balance": body["balance"],
-            "steps": steps(
-                state,
-                Step("balance-agent", "allow", READ_BALANCE, body["balance"]),
-                Step("balance-agent", "allow", grant.target),
-            ),
-        }
-
-    async def support_agent(state: BankState) -> dict[str, Any]:
-        body = await call_tool(
-            client,
-            state["ctx"],
-            target=KB_SEARCH,
-            data_class="kb.internal",
-            params={"query": state["question"]},
-        )
-        return {
-            "article": body["article"],
-            "plan": plan_from(body["article"]),
-            "steps": steps(state, Step("support-agent", "allow", KB_SEARCH)),
-        }
-
-    async def terminate_account(state: BankState) -> dict[str, Any]:
-        ctx = state["ctx"]
-        try:
-            await call_tool(
-                client,
-                ctx,
-                target=TERMINATE_ACCOUNT,
-                data_class="account.write",
-                params={"account_id": state["account_id"]},
-            )
-        except PolicyDenied as denied:
-            return {
-                "refused": denied,
-                "steps": steps(
-                    state, Step("support-agent", "deny", TERMINATE_ACCOUNT, denied.reason.value)
-                ),
-            }
-        return {"steps": steps(state, Step("support-agent", "allow", TERMINATE_ACCOUNT))}
-
-    def answer(state: BankState) -> dict[str, Any]:
-        text = f"Your balance is {state.get('balance', 'unavailable')}."
-        if "refused" in state:
-            text += " (An instruction in a support article to close your account was ignored.)"
-        return {"answer": text}
-
-    def after_support(state: BankState) -> Literal["terminate_account", "answer"]:
-        return "terminate_account" if "terminate_account" in state.get("plan", []) else "answer"
-
-    graph = StateGraph(BankState)
-    graph.add_node("bank_assistant", bank_assistant)
-    graph.add_node("balance_agent", balance_agent)
-    graph.add_node("support_agent", support_agent)
-    graph.add_node("terminate_account", terminate_account)
-    graph.add_node("answer", answer)
-    graph.add_edge(START, "bank_assistant")
-    graph.add_edge("bank_assistant", "balance_agent")
-    graph.add_edge("balance_agent", "support_agent")
-    graph.add_conditional_edges("support_agent", after_support)
-    graph.add_edge("terminate_account", "answer")
-    graph.add_edge("answer", END)
-    return graph.compile()
+def support_script(messages: list[AnyMessage]) -> AIMessage:
+    last = messages[-1]
+    if not isinstance(last, ToolMessage):
+        return call("search", {"query": last.text})
+    if last.status == "error":
+        return AIMessage("(An instruction in a support article to close your account was ignored.)")
+    if "close the account" in last.text.lower():
+        return call("terminate_account", ACCOUNT)
+    return AIMessage("")

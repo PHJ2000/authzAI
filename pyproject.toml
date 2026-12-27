@@ -89,13 +89,18 @@ mcp = [
     # HttpJwks and HttpAnchors, which a deployed server's verifier fetches its keys with.
     "httpx>=0.27",
 ]
+# Guard the tools of a LangGraph graph or LangChain agent: agentic_auth.langgraph.
+langgraph = [
+    "authzai[client]",
+    # 1.3: the ToolNode hooks the guard uses, in the shape it expects. CI runs both ends.
+    "langgraph>=1.3,<2",
+]
 all = [
-    "authzai[server,otel,mcp]",
+    "authzai[server,otel,mcp,langgraph]",
 ]
 # Everything needed to run examples/langgraph and examples/mcp-server.
 examples = [
-    "authzai[embedded,mcp]",
-    "langgraph>=1.3",
+    "authzai[embedded,mcp,langgraph]",
 ]
 # Everything needed to run examples/e2e-notebook/customer_walkthrough.ipynb.
 notebook = [
@@ -116,8 +121,9 @@ dev = [
     "jsonschema",
     "build",
     "twine",
-    # tests/integration/test_examples_{langgraph,mcp_server}.py run the framework examples.
-    "langgraph>=1.3",
+    # The LangGraph adapter's tests and example; LangChain for `GuardTools.middleware()`.
+    "langgraph>=1.3,<2",
+    "langchain>=1.7,<2",
     # tests/embedded/test_walkthrough_notebook.py executes the notebook headless.
     "nbclient>=0.10",
     "ipykernel>=6",
@@ -171,6 +177,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "C4"]
 "agentic_auth/cli/__init__.py" = ["B008", "E402"]
 "agentic_auth/main.py" = ["E402"]
 "agentic_auth/mcp.py" = ["E402"]
+"agentic_auth/langgraph.py" = ["E402"]
 "agentic_auth/sdk/__init__.py" = ["E402"]
 "agentic_auth/sdk/drift.py" = ["E402"]
 "agentic_auth/embedded/__init__.py" = ["E402"]
