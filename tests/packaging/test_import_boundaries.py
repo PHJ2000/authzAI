@@ -27,6 +27,13 @@ BOUNDARIES = [
         ("uvicorn", "asyncpg", "alembic"),
         id="embedded",
     ),
+    # The MCP SDK is built on starlette and uvicorn; the control plane's own stack stays out.
+    pytest.param(
+        "mcp",
+        ["agentic_auth.mcp"],
+        ("fastapi", "sqlalchemy", "asyncpg", "alembic", "redis"),
+        id="mcp",
+    ),
     pytest.param(
         "server",
         ["agentic_auth.main", "agentic_auth.cli", "agentic_auth.embedded"],

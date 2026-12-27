@@ -81,15 +81,19 @@ server = [
     "asyncpg>=0.29",
     "alembic>=1.13",
 ]
+# Require a grant on every tool call of an MCP server you own: agentic_auth.mcp.
+mcp = [
+    # 2.x: MCPServer and server middleware. The SDK calls middleware provisional, so CI runs
+    # this extra's tests on the oldest and the newest version allowed here.
+    "mcp>=2.4,<3",
+]
 all = [
-    "authzai[server,otel]",
+    "authzai[server,otel,mcp]",
 ]
 # Everything needed to run examples/langgraph and examples/mcp-server.
 examples = [
-    "authzai[embedded]",
+    "authzai[embedded,mcp]",
     "langgraph>=1.3",
-    # 2.x: MCPServer, server middleware, and the httpx2-based Streamable HTTP client.
-    "mcp>=2.4,<3",
 ]
 # Everything needed to run examples/e2e-notebook/customer_walkthrough.ipynb.
 notebook = [
@@ -112,7 +116,6 @@ dev = [
     "twine",
     # tests/integration/test_examples_{langgraph,mcp_server}.py run the framework examples.
     "langgraph>=1.3",
-    "mcp>=2.4,<3",
     # tests/embedded/test_walkthrough_notebook.py executes the notebook headless.
     "nbclient>=0.10",
     "ipykernel>=6",
@@ -165,6 +168,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "C4"]
 # The check has to run first, so the imports after it are deliberately not at the top.
 "agentic_auth/cli/__init__.py" = ["B008", "E402"]
 "agentic_auth/main.py" = ["E402"]
+"agentic_auth/mcp.py" = ["E402"]
 "agentic_auth/sdk/__init__.py" = ["E402"]
 "agentic_auth/sdk/drift.py" = ["E402"]
 "agentic_auth/embedded/__init__.py" = ["E402"]
