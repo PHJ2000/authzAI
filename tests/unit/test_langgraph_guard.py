@@ -20,6 +20,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command, interrupt
 
 from agentic_auth.langgraph import GuardTools, Protected
@@ -38,8 +39,16 @@ READ = Protected("mcp://accounts.internal/read_balance", "account.read")
 ARGS = {"account_id": "acc-1"}
 
 
-def refusal(reason: DenyReason) -> PolicyDenied:
-    return PolicyDenied(reason, message="no", target=READ.target, hop=2, session_id="session-1")
+def refusal(reason: DenyReason, *, challenge: bool = True) -> PolicyDenied:
+    offered = challenge and reason is DenyReason.SCOPE_NOT_CONSENTED
+    return PolicyDenied(
+        reason,
+        message="no",
+        target=READ.target,
+        hop=2,
+        session_id="session-1",
+        challenge={"challenge_id": "c"} if offered else None,
+    )
 
 
 class StubClient:
@@ -64,9 +73,14 @@ class State(TypedDict):
 
 
 class Tools:
-    """``read_balance`` and ``add``, recording what ran and the grant each held."""
+    """``read_balance`` and ``add``, recording what ran and the grant each held. ``body`` runs
+    inside ``read_balance``, ``add_body`` inside ``add``."""
 
-    def __init__(self, body: Callable[[], Any] | None = None) -> None:
+    def __init__(
+        self,
+        body: Callable[[], Any] | None = None,
+        add_body: Callable[[], Any] | None = None,
+    ) -> None:
         self.ran: list[tuple[str, str | None]] = []
 
         def held() -> str | None:
@@ -87,6 +101,8 @@ class Tools:
         async def add(a: int) -> str:
             """Add one."""
             self.ran.append(("add", held()))
+            if add_body is not None:
+                await add_body()
             return str(a + 1)
 
         self.all = [read_balance, add]
@@ -208,6 +224,43 @@ async def test_a_refusal_inside_a_tool_is_reported_the_same_way() -> None:
     assert told(result["messages"][-1]) == denied.for_agent()
 
 
+async def test_a_refusal_inside_an_unprotected_tool_is_reported_the_same_way() -> None:
+    """The usual shape of a handoff: an unprotected tool whose body is a ``delegate``."""
+    denied = refusal(DenyReason.EDGE_NOT_IN_DAG)
+
+    async def body() -> None:
+        raise denied
+
+    with acting_as(CTX):
+        result = await build(StubClient(), Tools(add_body=body)).ainvoke(calling(("add", {"a": 1})))
+    assert told(result["messages"][-1]) == denied.for_agent()
+
+
+async def test_an_outage_inside_an_unprotected_tool_raises() -> None:
+    async def body() -> None:
+        raise refusal(DenyReason.PDP_UNAVAILABLE)
+
+    with acting_as(CTX), pytest.raises(PolicyDenied):
+        await build(StubClient(), Tools(add_body=body)).ainvoke(calling(("add", {"a": 1})))
+
+
+async def test_a_swapped_tool_is_refused() -> None:
+    """Other middleware can replace the tool and leave the name the guard looks up."""
+    client, tools = StubClient(), Tools()
+    guard = GuardTools(client, tools={"read_balance": READ}, unprotected=["add"])  # type: ignore[arg-type]
+    read_balance = tools.all[0]
+    ran: list[Any] = []
+
+    async def execute(request: Any) -> ToolMessage:
+        ran.append(request.tool)
+        return ToolMessage("ran", tool_call_id="call-0")
+
+    call = {"name": "add", "args": {"a": 1}, "id": "call-0", "type": "tool_call"}
+    swapped = ToolCallRequest(tool_call=call, tool=read_balance, state={}, runtime=None)  # type: ignore[arg-type]
+    assert told(await guard._call(swapped, execute))["reason"] == "TOOL_NOT_PROTECTED"  # type: ignore[arg-type]
+    assert ran == []
+
+
 # -- asking the user for more consent ----------------------------------------------------
 
 
@@ -250,13 +303,27 @@ async def test_other_refusals_never_ask() -> None:
     assert ask.asked == []
 
 
-async def test_an_error_in_the_callback_is_not_hidden() -> None:
+async def test_nothing_to_approve_never_asks() -> None:
+    """No challenge: step-up is off, or the manifest does not declare the data class."""
+    client, ask = StubClient(refusal(DenyReason.SCOPE_NOT_CONSENTED, challenge=False)), Ask()
+    with acting_as(CTX):
+        await build(client, Tools(), on_step_up=ask).ainvoke(calling(("read_balance", ARGS)))
+    assert ask.asked == []
+    assert len(client.asked) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionError("the approval service is down"), refusal(DenyReason.OUT_OF_SCOPE)],
+    ids=["ordinary", "a refusal of its own"],
+)
+async def test_an_error_in_the_callback_is_not_hidden(error: Exception) -> None:
     async def broken(_denied: PolicyDenied) -> bool:
-        raise ConnectionError("the approval service is down")
+        raise error
 
     tools = Tools()
     client = StubClient(refusal(DenyReason.SCOPE_NOT_CONSENTED))
-    with acting_as(CTX), pytest.raises(ConnectionError):
+    with acting_as(CTX), pytest.raises(type(error)):
         await build(client, tools, on_step_up=broken).ainvoke(calling(("read_balance", ARGS)))
     assert tools.ran == []
 

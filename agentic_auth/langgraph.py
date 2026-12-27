@@ -70,7 +70,8 @@ class GuardTools:
     """``tools`` maps each guarded tool's name to its manifest entry. ``unprotected`` names the
     tools that need no authorization; they run without a grant.
 
-    ``on_step_up`` is called when the user has not consented to what a call needs. Ask them
+    ``on_step_up`` is called when the user has not consented to what a call needs and could
+    approve it now (step-up is enabled on the control plane). Ask them
     however your app does, complete the challenge on the refusal with *their* credential
     (``client.approve``), and return whether they agreed. The call is then tried once more.
     Without it, the model is told to ask the user.
@@ -135,39 +136,53 @@ class GuardTools:
 
     async def _call(self, request: ToolCallRequest, execute: _Handler) -> _Result:
         name = request.tool_call["name"]
-        if name in self._unprotected:
-            with holding(None):
-                return await execute(request)
-        protected = self._tools.get(name)
-        if protected is None:
+        if request.tool is not None and request.tool.name != name:
+            # Other middleware swapped the tool; the name no longer says what would run.
             return _refused(request, _NOT_PROTECTED)
+        protected = self._tools.get(name)
+        if protected is None and name not in self._unprotected:
+            return _refused(request, _NOT_PROTECTED)
+
+        grant: Grant | None = None
+        if protected is not None:
+            outcome = await self._authorize(protected, request.tool_call["args"])
+            if isinstance(outcome, PolicyDenied):
+                return _refused(request, outcome.for_agent())
+            grant = outcome
         try:
-            grant = await self._authorize(protected, request.tool_call["args"])
             with holding(grant):
                 return await execute(request)
         except PolicyDenied as denied:
-            # From the check above, or from the tool itself: one that hands work to another
-            # agent, say, when that is refused.
+            # From the tool itself: one that hands work to another agent, say, when that is
+            # refused.
             if denied.reason in INFRASTRUCTURE_REASONS:
                 raise
             return _refused(request, denied.for_agent())
 
-    async def _authorize(self, protected: Protected, args: dict[str, Any]) -> Grant:
+    async def _authorize(self, protected: Protected, args: dict[str, Any]) -> Grant | PolicyDenied:
+        """A grant, or the refusal to report. Outages and errors from ``on_step_up`` raise."""
         ctx = current_context()
 
-        async def ask() -> Grant:
-            return await self._client.authorize(
-                ctx, target=protected.target, data_class=protected.data_class, params=args
-            )
+        async def ask() -> Grant | PolicyDenied:
+            try:
+                return await self._client.authorize(
+                    ctx, target=protected.target, data_class=protected.data_class, params=args
+                )
+            except PolicyDenied as denied:
+                if denied.reason in INFRASTRUCTURE_REASONS:
+                    raise
+                return denied
 
-        try:
+        outcome = await ask()
+        # Without a challenge there is nothing the user could approve.
+        if (
+            isinstance(outcome, PolicyDenied)
+            and outcome.challenge is not None
+            and self._on_step_up is not None
+            and await self._on_step_up(outcome)
+        ):
             return await ask()
-        except PolicyDenied as denied:
-            if not denied.recoverable or self._on_step_up is None:
-                raise
-            if not await self._on_step_up(denied):
-                raise
-        return await ask()
+        return outcome
 
 
 def _refused(request: ToolCallRequest, answer: dict[str, Any]) -> ToolMessage:

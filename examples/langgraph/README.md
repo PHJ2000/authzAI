@@ -44,24 +44,28 @@ guard = GuardTools(
     unprotected=["calculator"],
 )
 
-graph.add_node("tools", guard.tool_node([read_balance, calculator]))   # your own graph
-agent = create_agent(model, tools, middleware=[guard.middleware()])    # or LangChain's
+graph.add_node("tools", guard.tool_node([read_balance, calculator]))  # your own graph
+agent = create_agent(model, tools, middleware=[guard.middleware()])  # or LangChain's
 
-with acting_as(session.context()):                                     # the user who consented
+with acting_as(session.context()):  # the user who consented
     await agent.ainvoke({"messages": [...]})
 ```
 
 - **Inside a guarded tool**, send `current_grant().headers()` with the request that makes the
-  call. For a privileged tool they include the transaction token, bound to the arguments the
-  model gave, so send those arguments unchanged.
+  call. For a privileged tool they include the transaction token, bound to exactly the arguments
+  the model gave. Send those and nothing else: a default the tool fills in, or a value it
+  converts, makes the call fail with `TXN_PARAMS_MISMATCH`.
 - **To hand work to another agent**, run it inside
   `async with delegate(client, "agent://balance-agent", data_class="account.read"):`. Its tools
   act with the narrower token. Afterwards the caller has its own again.
 - **When a call is refused**, the tool does not run. The model gets a failed tool message with
   the reason, `retry`, `ask_user` and an instruction, and carries on.
 - **A tool in neither list is refused**, as `TOOL_NOT_PROTECTED`.
-- **When the control plane is down**, the graph raises. If you pass `handle_tool_errors=True` to
-  `tool_node()`, LangGraph turns that into a tool message instead. The tool still does not run.
+- **When the control plane is down**, the graph raises. Don't pass `handle_tool_errors=True` to
+  `tool_node()`: LangGraph would send the model the error's internal text instead.
+- **When streaming**, enter `acting_as` where you read the stream, and read one user's stream per
+  task. Don't `yield` from inside it: a generator shares its reader's context, so two users'
+  streams read in turn could run as the wrong user.
 
 ### Asking the user for more consent
 
@@ -70,19 +74,22 @@ refused as `SCOPE_NOT_CONSENTED`. Pass `on_step_up` to ask them there and then:
 
 ```python
 async def ask_user(denied):
-    credential = await my_app.ask(denied.target, denied.data_class)   # the user's own, or None
-    if credential is None or denied.challenge is None:
+    credential = await my_app.ask(denied.target, denied.data_class)  # the user's own, or None
+    if credential is None:
         return False
     await client.approve(denied.challenge, credential=credential)
     return True
 
+
 guard = GuardTools(client, tools=..., on_step_up=ask_user)
 ```
 
-The call is tried once more after `True`. You can call LangGraph's `interrupt()` in there to
-wait for the user, with two things to know. On resume LangGraph reruns the whole tools step, so
-other tools called in the same step can run twice. And whatever you pass to `interrupt()` is
-saved in the checkpoint, so leave the challenge out: the rerun gets a new one.
+This needs step-up enabled on the control plane. It is called only when there is something
+the user can approve. The call is tried once more after `True`. You can call LangGraph's
+`interrupt()` in there to wait for the user, with two things to know. On resume LangGraph
+reruns the whole tools step, so other tools called in the same step can run twice. And
+whatever you pass to `interrupt()` is saved in the checkpoint, so leave the challenge out:
+the rerun gets a new one.
 
 ## What it does not cover
 

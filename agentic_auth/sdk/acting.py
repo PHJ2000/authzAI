@@ -10,6 +10,15 @@ put a token in state that a framework might save or trace.
 Leaving a block ends it for work still running, too. A task copies the context variables of
 whoever started it, so without that a queue worker started during Alice's request would go on
 acting as Alice.
+
+**Don't ``yield`` inside one of these blocks** from a generator that streams results. A generator
+shares the context of whoever reads it, so the block stays in force for the reader between items,
+and two such streams read in turn by one task act as whichever user entered last. Enter the block
+where the stream is read, and read one user's stream per task::
+
+    with acting_as(session.context()):
+        async for event in agent.astream(...):
+            ...
 """
 
 from __future__ import annotations
@@ -45,6 +54,13 @@ def _hold[T](variable: ContextVar[_Held[T] | None], value: T | None) -> Iterator
         yield
     finally:
         held.value = None
+        if variable.get() is not held:
+            # Another block replaced this one, or another task is ending it. Work in here may
+            # have run under someone else's token, so this must not pass quietly.
+            raise RuntimeError(
+                "this block overlapped another one, or was ended by another task: don't yield "
+                "inside acting_as() or delegate(); enter them where the stream is read"
+            )
         variable.reset(token)
 
 

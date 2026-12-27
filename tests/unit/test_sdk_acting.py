@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -120,6 +121,41 @@ async def test_concurrent_work_keeps_its_own_context_and_grant() -> None:
         got = await asyncio.gather(work(ALICE, a), work(BOB, b))
     assert got[0][0] is ALICE and got[0][1] is a
     assert got[1][0] is BOB and got[1][1] is b
+
+
+async def test_blocks_that_overlap_across_a_yield_are_reported() -> None:
+    """A generator shares its consumer's context. Two users' streams read in turn by one task
+    each run as whichever user entered last. Python offers no way to see that as it happens,
+    so the block that finds itself replaced says so when it ends."""
+
+    async def stream(ctx: HopContext) -> AsyncIterator[HopContext]:
+        with acting_as(ctx):
+            while True:
+                yield current_context()
+
+    alice, bob = stream(ALICE), stream(BOB)
+    await anext(alice)
+    await anext(bob)
+    with pytest.raises(RuntimeError, match="yield"):
+        await alice.aclose()
+    await bob.aclose()
+    with pytest.raises(RuntimeError, match="acting_as"):
+        current_context()
+
+
+async def test_a_block_ended_by_another_task_is_reported() -> None:
+    async def stream() -> AsyncIterator[None]:
+        with acting_as(ALICE):
+            yield
+
+    held = stream()
+
+    async def read_one() -> None:
+        await anext(held)
+
+    await asyncio.create_task(read_one())
+    with pytest.raises(RuntimeError, match="yield"):
+        await held.aclose()
 
 
 async def test_work_left_running_stops_acting_as_the_user() -> None:
